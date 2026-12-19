@@ -538,6 +538,10 @@ function handleAutoGeminiMessage(event){
   // Hasil wajib membawa taskId yang sama dengan tugas aktif. Pesan lama tanpa
   // identitas tidak aman diterima karena bisa berasal dari tugas sebelumnya.
   if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
+  // Queue ACK after this synchronous handler has processed and autosaved the result.
+  Promise.resolve().then(()=>{
+   window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId:d.taskId},"*");
+  });
   clearAutoGeminiTimers();
   autoGeminiInFlight=false;
   autoGeminiActiveTaskId=null;
