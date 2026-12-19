@@ -70,17 +70,21 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 
 async function deliverToAppTab(tabId, payload) {
-  try {
-    await chrome.tabs.sendMessage(tabId, payload);
+  const sendAndConfirm = async () => {
+    const response = await chrome.tabs.sendMessage(tabId, payload);
+    if (!response || response.ok !== true) {
+      throw new Error("Halaman Multi tidak mengonfirmasi penerimaan status/hasil.");
+    }
     return true;
+  };
+  try {
+    return await sendAndConfirm();
   } catch (firstError) {
-    // After an extension reload, an already-open app tab may no longer have
-    // its content script listener. Re-inject it and retry before dropping data.
+    // Rebind the listener after an extension reload, then retry exactly once.
     if (!chrome.scripting || !chrome.scripting.executeScript) return false;
     try {
       await chrome.scripting.executeScript({target:{tabId},files:["app-bridge.js"]});
-      await chrome.tabs.sendMessage(tabId, payload);
-      return true;
+      return await sendAndConfirm();
     } catch (retryError) {
       console.warn("Could not deliver Gemini response to SRT app tab", tabId, retryError);
       return false;
