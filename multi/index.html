@@ -490,7 +490,7 @@ function handleAutoGeminiMessage(event){
  if(event.source!==window||event.data?.source!=="srt-gemini-extension")return;
  const d=event.data;
  if(d.type==="SRT_AUTO_ACK"){
-  if((d.taskId&&d.taskId!==autoGeminiActiveTaskId)||(!d.taskId&&!autoGeminiInFlight))return;
+  if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
   if(autoGeminiAckTimer!==null){clearTimeout(autoGeminiAckTimer);autoGeminiAckTimer=null;}
   const status=document.getElementById("extensionStatus");
   if(d.ok){
@@ -516,7 +516,7 @@ function handleAutoGeminiMessage(event){
   return;
  }
  if(d.type==="SRT_AUTO_STATUS"){
-  if(d.taskId ? d.taskId!==autoGeminiActiveTaskId : !autoGeminiInFlight)return;
+  if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
   autoGeminiStartedTaskId=autoGeminiActiveTaskId;
   if(autoGeminiAckTimer!==null){clearTimeout(autoGeminiAckTimer);autoGeminiAckTimer=null;}
   if(autoGeminiStartTimer!==null){clearTimeout(autoGeminiStartTimer);autoGeminiStartTimer=null;}
@@ -529,9 +529,9 @@ function handleAutoGeminiMessage(event){
   return;
  }
  if(d.type==="SRT_AUTO_RESULT"){
-  // Terima ekstensi lama tanpa taskId hanya bila satu tugas sedang menunggu.
-  // Respons lama/duplikat diabaikan setelah kunci tugas dilepas.
-  if(d.taskId ? d.taskId!==autoGeminiActiveTaskId : !autoGeminiInFlight)return;
+  // Hasil wajib membawa taskId yang sama dengan tugas aktif. Pesan lama tanpa
+  // identitas tidak aman diterima karena bisa berasal dari tugas sebelumnya.
+  if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
   clearAutoGeminiTimers();
   autoGeminiInFlight=false;
   autoGeminiActiveTaskId=null;
