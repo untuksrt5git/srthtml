@@ -259,8 +259,11 @@ function adaptiveTaskSummary(){
  const left=adaptiveQueue.tasks.length;
  const saved=getSavedTranslationMap().size;
  const total=globalParsedData.length;
+ const failedIds=new Set(Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[]);
+ const failed=[...failedIds].filter(id=>globalParsedData.some(item=>item.id===id)).length;
+ const pending=Math.max(0,total-saved-failed);
  const progress=total?Math.floor(saved/total*100):0;
- const progressText=`Progres seluruh file: ${saved}/${total} dialog (${progress}%).`;
+ const progressText=`Progres seluruh file: ${saved}/${total} berhasil (${progress}%). Gagal: ${failed}; belum diproses: ${pending}.`;
  if(!current)return `${progressText} Antrean: ${left} tugas menunggu${adaptiveQueue.paused?" — dijeda":""}.`;
  return `${progressText} Tugas aktif: Batch ${current.b+1}, Sub ${current.s+1}, ${current.items.length} dialog (ID ${current.items[0].id}–${current.items.at(-1).id}). ${left} tugas menunggu${adaptiveQueue.paused?" — dijeda":""}.`;
 }
@@ -280,8 +283,14 @@ function startAdaptiveQueue(){
    if(missing.length)tasks.push({b,s,items:missing,depth:0});
   });
  });
- if(!missingTotal){setAdaptiveStatus("Antrean selesai. Seluruh file sudah diterjemahkan 100%.");return;}
- adaptiveQueue={tasks,current:null,paused:false,message:"",scope:"all"};
+ if(!missingTotal){
+  const failedCount=[...failed].filter(id=>globalParsedData.some(item=>item.id===id)&&!saved.has(id)).length;
+  if(failedCount)setAdaptiveStatus(`Antrean selesai diproses dengan ${failedCount} dialog gagal. ${saved.size}/${globalParsedData.length} berhasil; tidak dilaporkan 100%.`,true);
+  else if(saved.size===globalParsedData.length)setAdaptiveStatus(`Antrean selesai. Seluruh file sudah diterjemahkan 100% (${saved.size}/${globalParsedData.length}).`);
+  else setAdaptiveStatus(`Tidak ada tugas yang dapat dibuat. ${saved.size}/${globalParsedData.length} dialog tersimpan; periksa data antrean.`,true);
+  return;
+ }
+ adaptiveQueue={tasks,current:null,paused:false,message:"",scope:"all",failedIds:[...failed]};
  advanceAdaptiveQueue();
  setAdaptiveStatus(`Antrean seluruh file dibuat: ${missingTotal} dialog belum diterjemahkan dalam ${tasks.length} tugas. ${adaptiveTaskSummary()}`);
 }
@@ -1595,9 +1604,12 @@ function getSnapshotSavedMap(snapshot){
 }
 function getMultiFileStats(file){
  const snapshot=file?.snapshot;
- if(!snapshot||!Array.isArray(snapshot.parsedData))return {total:0,saved:0,missing:0,percent:0};
- const total=snapshot.parsedData.length,saved=getSnapshotSavedMap(snapshot).size,missing=Math.max(0,total-saved);
- return {total:total,saved:saved,missing:missing,percent:total?Math.floor(saved/total*100):0};
+ if(!snapshot||!Array.isArray(snapshot.parsedData))return {total:0,saved:0,failed:0,pending:0,missing:0,percent:0};
+ const savedMap=getSnapshotSavedMap(snapshot),total=snapshot.parsedData.length,saved=savedMap.size;
+ const validIds=new Set(snapshot.parsedData.map(item=>item.id));
+ const failedIds=new Set(Array.isArray(snapshot.adaptiveQueue?.failedIds)?snapshot.adaptiveQueue.failedIds.filter(id=>Number.isInteger(id)&&validIds.has(id)&&!savedMap.has(id)):[]);
+ const failed=failedIds.size,missing=Math.max(0,total-saved),pending=Math.max(0,missing-failed);
+ return {total,saved,failed,pending,missing,percent:total?Math.floor(saved/total*100):0};
 }
 function renderMultiFileList(){
  const host=document.getElementById("multiFileList"),summary=document.getElementById("multiFileSummary");
@@ -1608,14 +1620,16 @@ function renderMultiFileList(){
  }
  const totalDialogs=multiFileWorkspace.reduce((n,file)=>n+getMultiFileStats(file).total,0);
  const totalSaved=multiFileWorkspace.reduce((n,file)=>n+getMultiFileStats(file).saved,0);
+ const totalFailed=multiFileWorkspace.reduce((n,file)=>n+getMultiFileStats(file).failed,0);
+ const totalPending=multiFileWorkspace.reduce((n,file)=>n+getMultiFileStats(file).pending,0);
  const totalMissing=totalDialogs-totalSaved,percent=totalDialogs?Math.floor(totalSaved/totalDialogs*100):0;
- summary.textContent=multiFileWorkspace.length+" file • "+totalDialogs+" dialog • "+totalSaved+" diterjemahkan • "+totalMissing+" tersisa ("+percent+"%).";
+ summary.textContent=multiFileWorkspace.length+" file • "+totalDialogs+" dialog • "+totalSaved+" berhasil • "+totalFailed+" gagal • "+totalPending+" belum diproses ("+percent+"% berhasil).";
  host.innerHTML=multiFileWorkspace.map(file=>{
   const stats=getMultiFileStats(file),active=file.id===activeMultiFileId;
-  const status=stats.percent===100?"LENGKAP":stats.saved?"SEBAGIAN":"BELUM MULAI";
+  const status=stats.percent===100?"LENGKAP":stats.pending===0&&stats.failed>0?"SELESAI DENGAN GAGAL":stats.saved?"SEBAGIAN":"BELUM MULAI";
   return '<div class="multi-file-item '+(active?"active":"")+'">'+
    '<div class="multi-file-info"><div class="multi-file-name">'+escapeMultiHTML(file.name)+'</div>'+
-   '<div class="multi-file-meta">'+stats.total+' dialog • '+stats.saved+'/'+stats.total+' diterjemahkan • '+status+'</div>'+
+   '<div class="multi-file-meta">'+stats.total+' dialog • '+stats.saved+'/'+stats.total+' berhasil • '+stats.failed+' gagal • '+stats.pending+' belum diproses • '+status+'</div>'+
    '<div class="multi-file-progress"><span style="width:'+stats.percent+'%"></span></div></div>'+
    '<div class="multi-file-actions">'+
    (active?'<span class="multi-file-current">AKTIF</span>':'<button type="button" onclick="activateMultiFile(\''+file.id+'\')">Buka</button>')+
@@ -1737,14 +1751,18 @@ function advanceToNextMultiFile(){
   const index=(Math.max(-1,currentIndex)+step)%multiFileWorkspace.length,file=multiFileWorkspace[index];
   if(file.id===activeMultiFileId)continue;
   if(getMultiFileStats(file).missing>0){
-   loadMultiFile(file.id,false,true);adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all"};startAdaptiveQueue();
+   loadMultiFile(file.id,false,true);
+   if(!adaptiveQueue.current&&!adaptiveQueue.tasks.length)startAdaptiveQueue();
+   else adaptiveQueue.paused=false;
    if(adaptiveQueue.current){setAdaptiveStatus("File sebelumnya selesai. Melanjutkan otomatis ke "+file.name+". "+adaptiveTaskSummary());return true;}
   }
  }
  const total=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).total,0);
  const saved=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).saved,0);
+ const failed=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).failed,0);
+ const pending=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).pending,0);
  multiFileAutoMode=false;autoGeminiMode=false;
- setAdaptiveStatus(saved===total?"Semua file selesai diterjemahkan: "+saved+"/"+total+" dialog pada "+multiFileWorkspace.length+" file.":"Antrean semua file berhenti: "+saved+"/"+total+" dialog tersimpan. Periksa file yang masih memiliki dialog belum diterjemahkan.",saved!==total);
+ setAdaptiveStatus(saved===total?"Semua file selesai diterjemahkan: "+saved+"/"+total+" dialog pada "+multiFileWorkspace.length+" file.":pending===0&&failed>0?"Semua antrean file selesai dengan "+failed+" dialog gagal. "+saved+"/"+total+" dialog berhasil; tidak dilaporkan 100%.":"Antrean semua file berhenti: "+saved+"/"+total+" berhasil, "+failed+" gagal, "+pending+" belum diproses. Periksa file yang belum selesai.",saved!==total);
  persistAppState(false);return false;
 }
 function advanceAdaptiveQueue(){
@@ -1752,9 +1770,12 @@ function advanceAdaptiveQueue(){
  if(!adaptiveQueue.current)adaptiveQueue.current=adaptiveQueue.tasks.shift()||null;
  if(!adaptiveQueue.current){
   if(multiFileAutoMode){advanceToNextMultiFile();return;}
-  const saved=getSavedTranslationMap().size,total=globalParsedData.length,pct=total?Math.floor(saved/total*100):0;
+  const savedMap=getSavedTranslationMap(),saved=savedMap.size,total=globalParsedData.length,pct=total?Math.floor(saved/total*100):0;
+  const failedIds=new Set(Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[]);
+  const failed=[...failedIds].filter(id=>globalParsedData.some(item=>item.id===id)&&!savedMap.has(id)).length;
+  const pending=Math.max(0,total-saved-failed);
   autoGeminiMode=false;
-  setAdaptiveStatus(saved===total?"File aktif selesai diterjemahkan 100% ("+saved+"/"+total+" dialog).":"Antrean berhenti: "+saved+"/"+total+" dialog ("+pct+"%) tersimpan. Masih ada dialog yang belum selesai; antrean tidak akan ditandai 100%.",saved!==total);
+  setAdaptiveStatus(saved===total?"File aktif selesai diterjemahkan 100% ("+saved+"/"+total+" dialog).":pending===0&&failed>0?"Antrean selesai dengan "+failed+" dialog gagal. "+saved+"/"+total+" berhasil ("+pct+"%); tidak dilaporkan 100%.":"Antrean berhenti: "+saved+"/"+total+" berhasil ("+pct+"%), "+failed+" gagal, "+pending+" belum diproses.",saved!==total);
   persistAppState(false);return;
  }
  const task=adaptiveQueue.current,target=globalBatches[task.b]?.subs[task.s];
