@@ -373,7 +373,11 @@
     const taskId = task?.taskId || null;
     if (taskId && completedTaskIds.has(taskId)) return;
     if (busy) {
-      // Reject only this incoming task; leave the active task untouched.
+      // Pengiriman ulang taskId yang sama biasanya terjadi ketika ACK pertama
+      // terlambat. Jangan kirim hasil [busy] untuk task aktif yang sama karena
+      // itu dapat menggagalkan antrean sebelum respons aslinya tiba.
+      if (taskId && taskId === activeTaskId) return;
+      // Tugas berbeda ditolak tanpa mengganggu tugas yang sedang berjalan.
       sendFinished({
         error:"[busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
         status:"failed",
