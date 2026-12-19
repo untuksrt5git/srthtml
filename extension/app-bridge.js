@@ -9,7 +9,12 @@
   const pageListener = (event) => {
     if (event.source !== window || event.origin !== APP_ORIGIN) return;
     const data = event.data;
-    if (!data || data.source !== "srt-batch-app" || data.type !== "SRT_GEMINI_SEND") return;
+    if (!data || data.source !== "srt-batch-app") return;
+    if (data.type === "SRT_AUTO_RESULT_ACK" && data.taskId) {
+      chrome.runtime.sendMessage({type:"SRT_APP_RESULT_ACK",taskId:data.taskId});
+      return;
+    }
+    if (data.type !== "SRT_GEMINI_SEND") return;
     const taskId = data.task?.taskId || null;
     chrome.runtime.sendMessage({type:"SRT_AUTOMATION_START",task:data.task}, (response) => {
       if (chrome.runtime.lastError) {
