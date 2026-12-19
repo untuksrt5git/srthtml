@@ -4,6 +4,7 @@
   window.__SRT_GEMINI_BRIDGE_READY__ = true;
 
   let busy = false;
+  let activeTaskId = null;
   const completedTaskIds = new Set();
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const status = (message,returnTabId) => chrome.runtime.sendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
@@ -22,7 +23,6 @@
   }
 
   function readLastAnswer() {
-    // Selector utama Gemini, lalu beberapa variasi DOM sebagai fallback.
     const selectors = [
       "model-response",
       "message-content",
@@ -32,17 +32,23 @@
       ".markdown-main-panel",
       "structured-content"
     ];
+    const candidates = new Set();
     for (const selector of selectors) {
-      const nodes = [...document.querySelectorAll(selector)].filter(node => {
+      for (const node of document.querySelectorAll(selector)) {
+        if (!isActuallyVisible(node)) continue;
         const text = (node.innerText || node.textContent || "").trim();
-        return text.length > 0;
-      });
-      if (nodes.length) {
-        const text = (nodes[nodes.length - 1].innerText || nodes[nodes.length - 1].textContent || "").trim();
-        if (text) return text;
+        if (text) candidates.add(node);
       }
     }
-    return "";
+    const ordered = [...candidates].sort((a, b) => {
+      if (a === b) return 0;
+      const relation = a.compareDocumentPosition(b);
+      if (relation & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (relation & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return 0;
+    });
+    const last = ordered[ordered.length - 1];
+    return last ? (last.innerText || last.textContent || "").trim() : "";
   }
 
   function isActuallyVisible(element) {
@@ -67,17 +73,42 @@
     });
   }
 
-  function looksLikeCompleteJsonArray(text) {
-    if (!text) return false;
-    const start = text.indexOf("[");
-    const end = text.lastIndexOf("]");
-    if (start < 0 || end <= start) return false;
-    try {
-      const parsed = JSON.parse(text.slice(start, end + 1));
-      return Array.isArray(parsed) && parsed.length > 0;
-    } catch (_) {
-      return false;
+  function extractCompleteJsonArray(text) {
+    if (typeof text !== "string" || !text) return null;
+    for (let start = 0; start < text.length; start++) {
+      if (text[start] !== "[") continue;
+      let depth = 0, inString = false, escaped = false;
+      for (let i = start; i < text.length; i++) {
+        const ch = text[i];
+        if (inString) {
+          if (escaped) escaped = false;
+          else if (ch === "\\") escaped = true;
+          else if (ch === '"') inString = false;
+          continue;
+        }
+        if (ch === '"') inString = true;
+        else if (ch === "[") depth++;
+        else if (ch === "]") {
+          depth--;
+          if (depth === 0) {
+            const candidate = text.slice(start, i + 1);
+            try {
+              if (Array.isArray(JSON.parse(candidate))) return candidate;
+            } catch (_) { break; }
+          }
+        }
+      }
     }
+    return null;
+  }
+
+  function looksLikeCompleteJsonArray(text) {
+    return extractCompleteJsonArray(text) !== null;
+  }
+
+  function normalizeAnswerText(text) {
+    // JSON fences and surrounding prose are tolerated; otherwise keep raw text.
+    return extractCompleteJsonArray(text) || text;
   }
 
   async function waitForAnswer(previous, timeoutMs=240000) {
@@ -102,8 +133,8 @@
     throw new Error("Waktu tunggu jawaban Gemini habis. Jawaban belum berhasil dibaca otomatis; periksa tab Gemini.");
   }
 
-  function sendFinished(payload, taskId) {
-    if (taskId) {
+  function sendFinished(payload, taskId, recordCompleted=true) {
+    if (taskId && recordCompleted) {
       completedTaskIds.add(taskId);
       if (completedTaskIds.size > 30) completedTaskIds.delete(completedTaskIds.values().next().value);
     }
@@ -113,10 +144,22 @@
   async function run(task) {
     const taskId = task?.taskId || null;
     if (taskId && completedTaskIds.has(taskId)) return;
-    // Abaikan pemanggilan tambahan saat satu tugas masih diproses.
-    if (busy) return;
-    if (!task || !Array.isArray(task.items) || !task.items.length) throw new Error("Data tugas kosong atau tidak valid.");
+    if (busy) {
+      // Reject only this incoming task; leave the active task untouched.
+      sendFinished({
+        error:"[busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
+        status:"failed",
+        returnTabId:task?.returnTabId
+      },taskId,taskId !== activeTaskId);
+      return;
+    }
+    if (!task || !Array.isArray(task.items) || !task.items.length) {
+      sendFinished({error:"[failed] Data tugas kosong atau tidak valid.",status:"failed",returnTabId:task?.returnTabId},taskId);
+      return;
+    }
+
     busy = true;
+    activeTaskId = taskId;
     try {
       status("Menyiapkan prompt dan JSON…",task.returnTabId);
       const previous = readLastAnswer();
@@ -137,11 +180,19 @@
       if (!send) throw new Error("Tombol Kirim Gemini tidak ditemukan. Periksa kolom pesan.");
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
-      const result = await waitForAnswer(previous);
-      sendFinished({result,returnTabId:task.returnTabId},taskId);
+      const rawResult = await waitForAnswer(previous);
+      const result = normalizeAnswerText(rawResult);
+      sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
     } catch (error) {
-      sendFinished({error:error.message || String(error),returnTabId:task?.returnTabId},taskId);
+      const message = error.message || String(error);
+      const timedOut = /waktu tunggu jawaban Gemini habis/i.test(message);
+      const failure = timedOut
+        ? "[timed_out] " + message + " Tidak ada pengiriman ulang otomatis; periksa tab Gemini sebelum memutuskan pemulihan."
+        : "[failed] " + message;
+      status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
+      sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
     } finally {
+      if (activeTaskId === taskId) activeTaskId = null;
       busy = false;
     }
   }
