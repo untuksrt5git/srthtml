@@ -73,6 +73,11 @@
     });
   }
 
+  function signInRequired() {
+    const bodyText = (document.body?.innerText || "").replace(/\\s+/g, " ").trim();
+    return /sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat|masuk untuk terus mengobrol/i.test(bodyText);
+  }
+
   function extractCompleteJsonArray(text) {
     if (typeof text !== "string" || !text) return null;
     for (let start = 0; start < text.length; start++) {
@@ -116,6 +121,9 @@
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
+      if (signInRequired()) {
+        throw new Error("[sign_in_required] Gemini meminta login sebelum percakapan dapat dilanjutkan. Masuk secara manual di tab Gemini, lalu jalankan ulang tugas.");
+      }
       const text = readLastAnswer();
       const generating = isGenerating();
 
@@ -162,6 +170,9 @@
     activeTaskId = taskId;
     try {
       status("Menyiapkan prompt dan JSON…",task.returnTabId);
+      if (signInRequired()) {
+        throw new Error("[sign_in_required] Gemini meminta login sebelum percakapan dapat dilanjutkan. Masuk secara manual di tab Gemini, lalu jalankan ulang tugas.");
+      }
       const previous = readLastAnswer();
       const editor = findEditor();
       if (!editor) throw new Error("Kolom pesan Gemini tidak ditemukan. Pastikan halaman Gemini selesai dimuat.");
