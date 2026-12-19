@@ -104,7 +104,7 @@
     const classValue = typeof element.className === "string"
       ? element.className
       : (element.getAttribute("class") || "");
-    return /\\b(disabled|is-disabled|mat-mdc-button-disabled)\\b/i.test(classValue);
+    return /\b(disabled|is-disabled|mat-mdc-button-disabled)\b/i.test(classValue);
   }
 
   // Menjelajahi elemen di dalam root, termasuk Shadow DOM yang terbuka.
