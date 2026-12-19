@@ -928,10 +928,10 @@ function applySnapshot(data){
   originalFileName=data.originalFileName||"subtitle";
   translationStorage=(data.translationStorage&&typeof data.translationStorage==="object")?data.translationStorage:{};
   const validDialogIds=new Set(globalParsedData.map(item=>item.id));
-  const restoredFailedIds=Array.isArray(data.adaptiveQueue?.failedIds)
-   ? [...new Set(data.adaptiveQueue.failedIds.filter(id=>Number.isInteger(id)&&validDialogIds.has(id)))]
+  const rawFailedIds=Array.isArray(data.adaptiveQueue?.failedIds)
+   ? [...new Set(data.adaptiveQueue.failedIds.filter(id=>Number.isSafeInteger(id)&&validDialogIds.has(id)))]
    : [];
-  adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all",failedIds:restoredFailedIds};
+  adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all",failedIds:rawFailedIds};
   document.getElementById("batchSize").value=batchSize;
   if(typeof data.prompt==="string")document.getElementById("systemPrompt").value=(data.prompt===legacyDefaultPromptText?defaultPromptText:data.prompt);
 
@@ -942,15 +942,24 @@ function applySnapshot(data){
   // Pulihkan antrean secara aman dalam keadaan dijeda. Tugas aktif dapat
   // dikirim ulang hanya setelah pengguna menekan Mulai Otomatis.
   const savedIds=getSavedTranslationMap();
+  // Hasil yang sudah tersimpan selalu menang atas penanda gagal lama.
+  const restoredFailedIds=rawFailedIds.filter(id=>!savedIds.has(id));
   const failedIdSet=new Set(restoredFailedIds);
+  // Backup yang rusak dapat memuat ID sama di beberapa tugas. Jadwalkan
+  // setiap dialog paling banyak sekali; current mendapat prioritas.
+  const scheduledIds=new Set();
   const restoreTask=task=>{
-   if(!task||!Number.isInteger(task.b)||!Number.isInteger(task.s))return null;
+   if(!task||!Number.isSafeInteger(task.b)||!Number.isSafeInteger(task.s))return null;
    const source=globalBatches[task.b]?.subs[task.s];
    if(!source||!Array.isArray(task.items))return null;
    const sourceById=new Map(source.map(item=>[item.id,item]));
-   const items=task.items
-    .filter(item=>item&&Number.isInteger(item.id)&&sourceById.has(item.id)&&!savedIds.has(item.id)&&!failedIdSet.has(item.id))
-    .map(item=>({id:item.id,text:sourceById.get(item.id).text}));
+   const items=[];
+   for(const item of task.items){
+    if(!item||!Number.isSafeInteger(item.id)||!sourceById.has(item.id)||
+       savedIds.has(item.id)||failedIdSet.has(item.id)||scheduledIds.has(item.id))continue;
+    scheduledIds.add(item.id);
+    items.push({id:item.id,text:sourceById.get(item.id).text});
+   }
    if(!items.length)return null;
    const restored={b:task.b,s:task.s,items,depth:Number.isInteger(task.depth)&&task.depth>=0?Math.min(task.depth,32):0};
    if(Number.isInteger(task.attempts)&&task.attempts>=0&&task.attempts<=3)restored.attempts=task.attempts;
