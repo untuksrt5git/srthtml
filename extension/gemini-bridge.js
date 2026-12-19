@@ -7,7 +7,7 @@
   let activeTaskId = null;
   const completedTaskIds = new Set();
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const status = (message,returnTabId) => chrome.runtime.sendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
+  const status = (message,returnTabId) => chrome.runtime.sendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:activeTaskId});
 
   function findEditor() {
     const selectors = [
@@ -163,7 +163,7 @@
   }
 
   function findSignInDialog() {
-    const dialogSelector = "dialog, [role='dialog'], [aria-modal='true'], .modal, .dialog";
+    const dialogSelector = "dialog, [role='dialog'], [aria-modal='true'], .modal, .dialog, .signed-out-wall-dialog, sign-in-nudge-dialog";
     const matchingContainers = collectElementsIncludingShadow(document).filter(element =>
       element.matches(dialogSelector) &&
       isActuallyVisible(element) &&
@@ -424,7 +424,11 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener(message => {
-    if (message?.type === "SRT_GEMINI_RUN") run(message.task);
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (message?.type !== "SRT_GEMINI_RUN") return;
+    const taskId = message.task?.taskId || null;
+    // Confirm receipt synchronously; execution reports progress/results separately.
+    sendResponse({ok:true,accepted:true,taskId});
+    void run(message.task);
   });
 })();
