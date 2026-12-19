@@ -378,9 +378,11 @@
         if (stable >= 3 && (isGeminiPolicyRefusal(text) || !generating || looksLikeCompleteJsonArray(text))) return text;
       }
     }
-    const latest = readLastAnswer();
-    if (latest && latest !== previous && !isGenerating()) return latest;
-    throw new Error("Waktu tunggu jawaban Gemini habis. Jawaban belum berhasil dibaca otomatis; periksa tab Gemini.");
+    // Jangan pernah mengirim teks terakhir sebagai hasil hanya karena timeout.
+    // Jawaban yang berubah tetapi masih berupa JSON terpotong / teks streaming
+    // harus gagal dengan aman; halaman utama hanya menerima JSON lengkap atau
+    // penolakan kebijakan yang dikenali secara eksplisit.
+    throw new Error("Waktu tunggu jawaban Gemini habis. Tidak ditemukan jawaban JSON lengkap yang stabil; kemungkinan respons masih parsial atau terpotong. Periksa tab Gemini. Tidak ada hasil parsial yang diteruskan.");
   }
 
   function sendFinished(payload, taskId, recordCompleted=true) {
