@@ -1711,19 +1711,25 @@ async function processMultiSRT(){
  const batchSize=Number(document.getElementById("batchSize").value);
  if(!Number.isInteger(batchSize)||batchSize<1||batchSize>600){alert("Ukuran Batch Utama harus berupa angka 1 sampai 600.");return;}
  autosaveDisabled=false;persistAppState(false);
- const added=[],errors=[];
+ const added=[],errors=[],candidates=[];
  for(const file of files){
   if(!/\.srt$/i.test(file.name)){errors.push(file.name+": bukan file SRT.");continue;}
   try{
-   const parsed=parseSRT(await readLocalFileText(file));
+   const sourceText=await readLocalFileText(file);
+   if(autoGeminiMode||autoGeminiInFlight){input.value="";alert("Antrean Gemini mulai berjalan saat file sedang dibaca. Penambahan file dibatalkan agar proyek aktif tidak tertimpa; pilih ulang file setelah tugas selesai.");return;}
+   const parsed=parseSRT(sourceText);
    if(!parsed.length){errors.push(file.name+": tidak ada dialog SRT yang valid.");continue;}
    const seen=new Set(),duplicates=[];
    parsed.forEach(item=>{if(seen.has(item.id))duplicates.push(item.id);seen.add(item.id);});
    if(duplicates.length){errors.push(file.name+": ID duplikat ("+[...new Set(duplicates)].slice(0,12).join(", ")+").");continue;}
-   const id=makeMultiFileId(),snapshot=createMultiSnapshot(parsed,file.name,batchSize,document.getElementById("systemPrompt").value);
-   multiFileWorkspace.push({id:id,name:file.name,snapshot:snapshot});
-   added.push({id:id,name:file.name,count:parsed.length});
+   candidates.push({file,parsed});
   }catch(error){errors.push(file.name+": "+(error.message||"gagal diproses"));}
+ }
+ if(autoGeminiMode||autoGeminiInFlight){input.value="";alert("Antrean Gemini aktif. Penambahan file dibatalkan agar tugas yang sedang berjalan tetap aman.");return;}
+ for(const candidate of candidates){
+  const id=makeMultiFileId(),snapshot=createMultiSnapshot(candidate.parsed,candidate.file.name,batchSize,document.getElementById("systemPrompt").value);
+  multiFileWorkspace.push({id:id,name:candidate.file.name,snapshot:snapshot});
+  added.push({id:id,name:candidate.file.name,count:candidate.parsed.length});
  }
  input.value="";
  if(added.length){loadMultiFile(added[added.length-1].id,true);persistAppState();}
