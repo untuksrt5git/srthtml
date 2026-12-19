@@ -10,9 +10,25 @@
   const status = (message,returnTabId) => chrome.runtime.sendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
 
   function findEditor() {
-    return document.querySelector('rich-textarea [contenteditable="true"]') ||
-      document.querySelector('[contenteditable="true"][role="textbox"]') ||
-      document.querySelector('textarea');
+    const selectors = [
+      'rich-textarea [contenteditable="true"]',
+      '[contenteditable="true"][role="textbox"]',
+      'textarea'
+    ];
+    const candidates = [];
+    for (const selector of selectors) {
+      for (const element of document.querySelectorAll(selector)) {
+        if (!candidates.includes(element)) candidates.push(element);
+      }
+    }
+    const ready = candidates.find(element =>
+      isActuallyVisible(element) &&
+      !element.disabled &&
+      !element.readOnly &&
+      element.getAttribute("aria-disabled") !== "true" &&
+      !(element.hasAttribute("contenteditable") && element.getAttribute("contenteditable") === "false")
+    );
+    return ready || candidates.find(isActuallyVisible) || candidates[0] || null;
   }
 
   function findSendButton() {
