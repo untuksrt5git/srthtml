@@ -361,7 +361,7 @@ function processAdaptiveResponse(){
  const target=globalBatches[task.b]?.subs[task.s];
  if(!target){adaptiveQueue.paused=true;setAdaptiveStatus("Sub-batch sumber tugas tidak ditemukan. Antrean dijeda.",true);return;}
  const raw=document.getElementById("currentTranslatedInput").value.trim();
- if(!raw){adaptiveQueue.paused=true;setAdaptiveStatus("Respons Gemini kosong. Antrean dijeda dan tugas tetap tersimpan.",true);return;}
+ if(!raw){adaptiveQueue.paused=true;setAdaptiveStatus("Respons Gemini kosong. Antrean dijeda dan tugas tetap tersimpan.",true);persistAppState(false);return;}
  if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(raw)){
   const split=splitAdaptiveTask(task,"Gemini menolak prompt karena terdeteksi konten seksual eksplisit.");
   persistAppState(false);
@@ -421,6 +421,7 @@ function processAdaptiveResponse(){
   if(/quota|rate.?limit|too many|limit reached|reached your limit|capacity|try again|network|offline|connection|sign.?in|log.?in|captcha|temporarily unavailable|temporarily|server error/i.test(msg)||/429|503|502/.test(msg)){
    adaptiveQueue.paused=true;
    setAdaptiveStatus(`Kemungkinan gangguan sementara/login/limit. Tugas tetap tersimpan dan antrean dijeda. Detail: ${msg}`,true);
+   persistAppState(false);
    return;
   }
   splitAdaptiveTask(task,msg);
@@ -456,6 +457,7 @@ function failAutoGeminiHandshake(taskId,message){
  multiFileAutoMode=false;
  adaptiveQueue.paused=true;
  setAdaptiveStatus(message+" Tugas aktif tetap tersimpan dan tidak dikirim ulang otomatis.",true);
+ persistAppState(false);
 }
 
 function dispatchAutoGeminiTask(){
@@ -512,6 +514,7 @@ function handleAutoGeminiMessage(event){
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
    setAdaptiveStatus("Extension tidak dapat meneruskan tugas ke bridge Gemini: "+(d.error||"tidak diketahui")+". Tugas tetap tersimpan dan tidak dikirim ulang otomatis.",true);
+   persistAppState(false);
   }
   return;
  }
@@ -559,6 +562,7 @@ function handleAutoGeminiMessage(event){
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
    setAdaptiveStatus("Otomatis dijeda: "+d.error+". Tugas tetap tersimpan; periksa Gemini lalu mulai lagi.",true);
+   persistAppState(false);
    return;
   }
   if(typeof d.result!=="string"||!d.result.trim()){
@@ -566,6 +570,7 @@ function handleAutoGeminiMessage(event){
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
    setAdaptiveStatus("Gemini tidak mengembalikan teks jawaban. Tugas tetap tersimpan untuk diperiksa.",true);
+   persistAppState(false);
    return;
   }
   if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(d.result)){
@@ -607,10 +612,14 @@ window.addEventListener("message",handleAutoGeminiMessage);
 
 function pauseAdaptiveQueue(){
  autoGeminiMode=false;
- clearAutoGeminiTimers();
+ // Pertahankan timer tugas yang sedang berjalan agar tugas macet tetap
+ // terdeteksi dan dapat dipulihkan setelah pengguna memeriksa Gemini.
+ if(!autoGeminiInFlight)clearAutoGeminiTimers();
  clearTimeout(autoDispatchTimer);
+ autoDispatchTimer=null;
  adaptiveQueue.paused=true;
  setAdaptiveStatus("Antrean dijeda. Tugas aktif dan tugas menunggu tetap tersimpan.");
+ persistAppState(false);
 }
 
 function showAutosaveStatus(message,isError=false){
