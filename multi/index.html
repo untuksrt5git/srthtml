@@ -1966,17 +1966,18 @@ function importBackupJSON(file){
    let skippedFiles=0;
    if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
     const normalized=normalizeMultiFileEntries(data.files);
+    if(!normalized.files.length)throw new Error("Cadangan tidak memiliki file SRT valid.");
     skippedFiles=normalized.skipped;
     multiFileWorkspace=normalized.files;
     const mappedActive=normalized.remap.get(data.activeFileId);
     activeMultiFileId=multiFileWorkspace.some(item=>item.id===mappedActive)?mappedActive:(multiFileWorkspace[0]?.id||null);
    }else if(Array.isArray(data.parsedData)&&data.parsedData.length){
+    validateSnapshotData(data);
     const id=makeMultiFileId();multiFileWorkspace=[{id:id,name:(data.originalFileName||"subtitle")+".srt",snapshot:data}];activeMultiFileId=id;
    }else{throw new Error("File cadangan bukan format SRT yang didukung.");}
-   if(!multiFileWorkspace.length)throw new Error("Cadangan tidak memiliki file SRT valid.");
    autosaveDisabled=false;if(activeMultiFileId)loadMultiFile(activeMultiFileId,true);
-   persistAppState(false);renderMultiFileList();showAutosaveStatus("Cadangan multi-file berhasil dimuat.");
-   alert("Berhasil memulihkan "+multiFileWorkspace.length+" file SRT.");
+   persistAppState(false);renderMultiFileList();showAutosaveStatus("Cadangan multi-file berhasil dimuat."+(skippedFiles?" "+skippedFiles+" entri file tidak valid dilewati.":""));
+   alert("Berhasil memulihkan "+multiFileWorkspace.length+" file SRT."+(skippedFiles?" ("+skippedFiles+" entri tidak valid dilewati).":"."));
   }catch(error){alert("Cadangan tidak dapat dimuat: "+error.message);}
  };
  reader.readAsText(file);
