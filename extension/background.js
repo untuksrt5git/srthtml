@@ -109,5 +109,5 @@ chrome.runtime.onMessage.addListener((message) => {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (!message || message.type !== "SRT_GEMINI_PROGRESS") return;
-  forwardToRequestingApp(message, {type:"SRT_AUTOMATION_STATUS",message:message.message});
+  forwardToRequestingApp(message, {type:"SRT_AUTOMATION_STATUS",taskId:message.taskId,message:message.message});
 });
