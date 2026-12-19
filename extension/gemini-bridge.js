@@ -74,7 +74,7 @@
   }
 
   function signInRequired() {
-    const bodyText = (document.body?.innerText || "").replace(/\\s+/g, " ").trim();
+    const bodyText = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
     return /sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat|masuk untuk terus mengobrol/i.test(bodyText);
   }
 
