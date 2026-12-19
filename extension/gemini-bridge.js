@@ -34,11 +34,33 @@
     return ready || candidates.find(isActuallyVisible) || candidates[0] || null;
   }
 
-  function findSendButton() {
-    const buttons = [...document.querySelectorAll("button")];
-    return buttons.find(b =>
-      /send|kirim/i.test((b.getAttribute("aria-label")||"") + " " + (b.getAttribute("data-tooltip")||"")) && !b.disabled
-    ) || document.querySelector('button[aria-label*="Send"],button[aria-label*="Kirim"]');
+  function findSendButton(editor) {
+    if (!editor || !editor.isConnected) return null;
+
+    // Cari tombol hanya di form editor atau kontainer terdekat yang juga
+    // memuat editor. Jangan pernah memilih tombol Send/Kirim global di halaman.
+    const scopes = [];
+    const form = editor.closest("form");
+    if (form) scopes.push(form);
+    let ancestor = editor.parentElement;
+    for (let depth = 0; ancestor && depth < 8; depth++, ancestor = ancestor.parentElement) {
+      if (!scopes.includes(ancestor)) scopes.push(ancestor);
+    }
+
+    for (const scope of scopes) {
+      const candidates = [...scope.querySelectorAll("button")].filter(button => {
+        if (!isActuallyVisible(button) || !isEnabledAction(button)) return false;
+        const labels = [
+          button.getAttribute("aria-label") || "",
+          button.getAttribute("data-tooltip") || "",
+          button.getAttribute("title") || "",
+          button.innerText || ""
+        ].join(" ").replace(/\\s+/g, " ").trim();
+        return /^(send|send message|kirim|kirim pesan)$/i.test(labels);
+      });
+      if (candidates.length) return candidates[0];
+    }
+    return null;
   }
 
   function readLastAnswer() {
@@ -415,8 +437,12 @@
         editor.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:prompt}));
       }
       await sleep(700);
-      const send = findSendButton();
-      if (!send) throw new Error("Tombol Kirim Gemini tidak ditemukan. Periksa kolom pesan.");
+      const currentEditorText = editor.tagName === "TEXTAREA" ? editor.value : editor.textContent;
+      if (!isEditorReady(editor) || currentEditorText !== prompt) {
+        throw new Error("Kolom pesan berubah atau tidak lagi memuat prompt tugas ini. Pengiriman dibatalkan untuk mencegah prompt salah terkirim.");
+      }
+      const send = findSendButton(editor);
+      if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan. Tidak ada tombol lain di halaman yang diklik.");
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
       const rawResult = await waitForAnswer(previous,240000,signInState);
