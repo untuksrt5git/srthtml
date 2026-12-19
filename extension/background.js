@@ -58,15 +58,31 @@ async function sendToGeminiTab(tabId, task, returnTabId) {
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "SRT_AUTOMATION_START") return;
-  (async () => {
-    const returnTabId = sender?.tab?.id;
+
+  const returnTabId = sender?.tab?.id;
+  const task = message.task || {};
+  const taskId = task.taskId || null;
+
+  // ACK ini hanya menandakan bahwa extension/background sudah menerima tugas.
+  // Jangan menunggu pencarian tab atau respons Gemini sebelum memberi ACK ke Multi.
+  sendResponse({ok:true,accepted:true,stage:"extension-received",taskId});
+
+  // Pengiriman ke Gemini berjalan setelah ACK. Kegagalan tahap ini dikembalikan
+  // sebagai hasil gagal yang terikat taskId, bukan dibiarkan menjadi timeout ACK.
+  void (async () => {
     await rememberRequestingAppTab(returnTabId);
     const tab = await findGeminiTab();
-    if (!tab || !tab.id) throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
-    const bridgeAck = await sendToGeminiTab(tab.id, message.task, returnTabId);
-    sendResponse({ok:true,bridgeAccepted:true,taskId:bridgeAck.taskId || message.task?.taskId || null});
-  })().catch(error => sendResponse({error:error.message || String(error)}));
-  return true;
+    if (!tab || !tab.id) {
+      throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
+    }
+    await sendToGeminiTab(tab.id, task, returnTabId);
+  })().catch(error => {
+    const detail = error?.message || String(error);
+    void forwardToRequestingApp(
+      {returnTabId,taskId},
+      {type:"SRT_AUTOMATION_RESULT",taskId,error:"[failed] " + detail}
+    );
+  });
 });
 
 async function deliverToAppTab(tabId, payload) {
