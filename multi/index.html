@@ -568,12 +568,32 @@ function handleAutoGeminiMessage(event){
    setAdaptiveStatus("Gemini tidak mengembalikan teks jawaban. Tugas tetap tersimpan untuk diperiksa.",true);
    return;
   }
-  if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(d.result)){
+  if(/(?:saya tidak dapat|i(?:\\x27m| am) unable to)\\s+(?:menerjemahkan|memproses|translate|process)[\\s\\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(d.result)){
+   document.getElementById("currentTranslatedInput").value=d.result;
+   const task=adaptiveQueue.current;
+   if(task&&task.items.length>1){
+    const split=splitAdaptiveTask(task,"Gemini menolak prompt karena terdeteksi konten seksual eksplisit.");
+    if(split){
+     setAdaptiveStatus("Gemini menolak batch. Sub-batch diperkecil otomatis; antrean tetap berjalan. "+adaptiveTaskSummary(),true);
+     persistAppState(false);
+     scheduleAutoGeminiNext();
+     return;
+    }
+   }
+   if(task&&task.items.length===1){
+    const failedId=task.items[0].id;
+    adaptiveQueue.failedIds=Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[];
+    if(!adaptiveQueue.failedIds.includes(failedId))adaptiveQueue.failedIds.push(failedId);
+    adaptiveQueue.current=null;
+    persistAppState(false);
+    advanceAdaptiveQueue();
+    scheduleAutoGeminiNext();
+    return;
+   }
    autoGeminiMode=false;
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
-   document.getElementById("currentTranslatedInput").value=d.result;
-   setAdaptiveStatus("Gemini menolak prompt karena terdeteksi konten seksual eksplisit. Respons dicatat; tugas tidak dipecah dan tidak dikirim ulang otomatis.",true);
+   setAdaptiveStatus("Gemini menolak respons, tetapi tugas aktif tidak dapat diidentifikasi. Antrean dijeda tanpa mengulang otomatis.",true);
    persistAppState(false);
    return;
   }
