@@ -1906,8 +1906,10 @@ function restoreAutosave(){
   const raw=localStorage.getItem(AUTOSAVE_KEY);
   if(!raw){renderMultiFileList();showAutosaveStatus("Autosave multi-file: belum ada proyek tersimpan.");return;}
   const data=JSON.parse(raw);
+  let skippedFiles=0;
   if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
    const normalized=normalizeMultiFileEntries(data.files);
+   skippedFiles=normalized.skipped;
    if(!normalized.files.length)throw new Error("Autosave tidak memiliki file SRT valid.");
    multiFileWorkspace=normalized.files;
    const mappedActive=normalized.remap.get(data.activeFileId);
@@ -1918,7 +1920,7 @@ function restoreAutosave(){
   if(activeMultiFileId)loadMultiFile(activeMultiFileId,true);
   renderMultiFileList();
   const when=data.savedAt?new Date(data.savedAt).toLocaleString("id-ID"):"waktu tidak diketahui";
-  showAutosaveStatus("Autosave multi-file berhasil dipulihkan ("+when+")."+(typeof normalized!=="undefined"&&normalized.skipped?" "+normalized.skipped+" entri file tidak valid dilewati.":""));
+  showAutosaveStatus("Autosave multi-file berhasil dipulihkan ("+when+")."+(skippedFiles?" "+skippedFiles+" entri file tidak valid dilewati.":""));
  }catch(error){showAutosaveStatus("Autosave multi-file tidak dapat dipulihkan: "+error.message,true);}
 }
 function deleteAutosave(){
@@ -1961,8 +1963,10 @@ function importBackupJSON(file){
    const data=JSON.parse(String(event.target.result||""));
    if(!confirm("Muat cadangan ini? Proyek multi-file yang sedang terbuka akan digantikan."))return;
    if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini sedang aktif. Impor dibatalkan.");return;}
+   let skippedFiles=0;
    if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
     const normalized=normalizeMultiFileEntries(data.files);
+    skippedFiles=normalized.skipped;
     multiFileWorkspace=normalized.files;
     const mappedActive=normalized.remap.get(data.activeFileId);
     activeMultiFileId=multiFileWorkspace.some(item=>item.id===mappedActive)?mappedActive:(multiFileWorkspace[0]?.id||null);
