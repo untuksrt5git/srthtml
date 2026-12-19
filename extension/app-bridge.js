@@ -37,4 +37,6 @@
   chrome.runtime.onMessage.addListener(runtimeListener);
   window.__SRT_APP_BRIDGE_STATE__ = {pageListener,runtimeListener};
   window.__SRT_APP_BRIDGE_READY__ = true;
+  // Beri tahu background bahwa content bridge di halaman Multi sudah aktif.
+  chrome.runtime.sendMessage({type:"SRT_APP_BRIDGE_READY"});
 })();
