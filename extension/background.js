@@ -152,6 +152,8 @@ async function deliverPendingResults(tabId) {
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
     // Keep results until the page confirms processing and autosave.
     for (const item of pending) {
+      // Do not expose another app tab's result to this page instance.
+      if (Number.isInteger(item.returnTabId) && item.returnTabId !== tabId) continue;
       const payload = {type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error};
       await deliverToAppTab(tabId,payload);
     }
