@@ -1,5 +1,6 @@
 const APP_URL_MATCH = "https://untuksrt5git.github.io/srthtml/*";
 const REQUEST_TAB_STORAGE_KEY = "srtLastRequestingAppTabId";
+const PENDING_RESULTS_KEY = "srtPendingGeminiResults";
 let lastRequestingAppTabId = null;
 
 async function rememberRequestingAppTab(tabId) {
@@ -122,9 +123,57 @@ async function forwardToRequestingApp(message, appMessage) {
   }
 }
 
+async function savePendingResult(message) {
+  if (!message?.taskId) return;
+  try {
+    const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+    const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+    const index = pending.findIndex(item => item.taskId === message.taskId);
+    const entry = {
+      taskId:message.taskId,
+      returnTabId:Number.isInteger(message.returnTabId) ? message.returnTabId : null,
+      result:typeof message.result === "string" ? message.result : null,
+      error:typeof message.error === "string" ? message.error : null,
+      savedAt:Date.now()
+    };
+    if (index >= 0) pending[index] = entry;
+    else pending.push(entry);
+    // Bound storage growth; never evict the newest result.
+    await chrome.storage.local.set({[PENDING_RESULTS_KEY]:pending.slice(-50)});
+  } catch (error) {
+    console.warn("Could not persist pending Gemini result", error);
+  }
+}
+
+async function deliverPendingResults(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  try {
+    const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+    const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+    const remaining = [];
+    for (const item of pending) {
+      const payload = {type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error};
+      if (!await deliverToAppTab(tabId,payload)) remaining.push(item);
+    }
+    await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
+  } catch (error) {
+    console.warn("Could not replay pending Gemini results", error);
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === "SRT_APP_BRIDGE_READY" && Number.isInteger(sender?.tab?.id)) {
+    void deliverPendingResults(sender.tab.id);
+  }
+});
+
 chrome.runtime.onMessage.addListener((message) => {
-  if (!message || message.type !== "SRT_GEMINI_FINISHED") return;
-  forwardToRequestingApp(message, {type:"SRT_AUTOMATION_RESULT",taskId:message.taskId,result:message.result,error:message.error});
+  if (!message || message.type !== "SRT_GEMINI_FINISHED" || !message.taskId) return;
+  void (async () => {
+    await savePendingResult(message);
+    const tabId = await getRequestingAppTabId(message);
+    if (Number.isInteger(tabId)) await deliverPendingResults(tabId);
+  })();
 });
 
 chrome.runtime.onMessage.addListener((message) => {
