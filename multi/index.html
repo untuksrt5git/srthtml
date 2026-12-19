@@ -910,9 +910,7 @@ function scheduleAutosave(){
 }
 
 function applySnapshot(data){
- if(!data||!Array.isArray(data.parsedData)||!data.parsedData.length){
-  throw new Error("Cadangan tidak berisi data SRT yang valid.");
- }
+ validateSnapshotData(data);
  const batchSize=Number(data.batchSize)||60;
  const legacySubSize=Number(data.subBatchSize)||0;
  const batchConfigs=Array.isArray(data.batchSubSizes)?data.batchSubSizes:null;
@@ -1607,10 +1605,32 @@ function generateSRTFile(){
 
 function makeMultiFileId(){return "srtfile-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9);}
 function escapeMultiHTML(value){return String(value??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));}
+function validateSnapshotData(snapshot){
+ if(!snapshot||!Array.isArray(snapshot.parsedData)||!snapshot.parsedData.length)throw new Error("Cadangan tidak berisi data SRT yang valid.");
+ const seen=new Set();
+ for(let i=0;i<snapshot.parsedData.length;i++){
+  const item=snapshot.parsedData[i];
+  if(!item||typeof item!=="object"||!Number.isInteger(item.id)||item.id<0||typeof item.timestamp!=="string"||!item.timestamp.includes("-->")||typeof item.text!=="string"||!item.text.trim()){
+   throw new Error("Data dialog SRT pada cadangan tidak valid (baris data "+(i+1)+").");
+  }
+  if(seen.has(item.id))throw new Error("Cadangan memiliki ID dialog duplikat: "+item.id+".");
+  seen.add(item.id);
+ }
+ const batchSize=Number(snapshot.batchSize)||60,subSize=Number(snapshot.subBatchSize)||0;
+ if(!Number.isInteger(batchSize)||batchSize<1||batchSize>600||!Number.isInteger(subSize)||subSize<0||subSize>600)throw new Error("Pengaturan ukuran batch di dalam cadangan tidak valid.");
+ if(snapshot.batchSubSizes!==undefined&&snapshot.batchSubSizes!==null&&(!Array.isArray(snapshot.batchSubSizes)||snapshot.batchSubSizes.some(x=>!Number.isInteger(Number(x))||Number(x)<0||Number(x)>600)))throw new Error("Konfigurasi Sub-Batch di dalam cadangan tidak valid.");
+ const storage=snapshot.translationStorage??{};
+ if(typeof storage!=="object"||Array.isArray(storage))throw new Error("Penyimpanan terjemahan di dalam cadangan tidak valid.");
+ for(const [key,value] of Object.entries(storage)){
+  if(!/^\\d+_\\d+$/.test(key)||typeof value!=="string")throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
+ }
+ return true;
+}
 function normalizeMultiFileEntries(files){
  const used=new Set(),remap=new Map(),normalized=[];
  for(const item of files){
-  if(!item||!item.snapshot||!Array.isArray(item.snapshot.parsedData))continue;
+  if(!item||!item.snapshot)continue;
+  try{validateSnapshotData(item.snapshot);}catch(error){continue;}
   const originalId=item.id;
   let id=typeof originalId==="string"&&/^srtfile-[a-z0-9-]{1,80}$/.test(originalId)&&!used.has(originalId)?originalId:makeMultiFileId();
   while(used.has(id))id=makeMultiFileId();
