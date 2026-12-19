@@ -404,12 +404,12 @@
     if (taskId && runtimeState.completedTaskIds.has(taskId)) return;
     if (runtimeState.busy) {
       // Pengiriman ulang taskId yang sama biasanya terjadi ketika ACK pertama
-      // terlambat. Jangan kirim hasil [runtimeState.busy] untuk task aktif yang sama karena
+      // terlambat. Jangan kirim hasil [busy] untuk task aktif yang sama karena
       // itu dapat menggagalkan antrean sebelum respons aslinya tiba.
       if (taskId && taskId === runtimeState.activeTaskId) return;
       // Tugas berbeda ditolak tanpa mengganggu tugas yang sedang berjalan.
       sendFinished({
-        error:"[runtimeState.busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
+        error:"[busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
         status:"failed",
         returnTabId:task?.returnTabId
       },taskId,taskId !== runtimeState.activeTaskId);
@@ -473,8 +473,12 @@
       status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
       sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
     } finally {
-      if (runtimeState.activeTaskId === taskId) runtimeState.activeTaskId = null;
-      runtimeState.busy = false;
+      // Hanya pemilik lock aktif yang boleh melepasnya. Run lama yang
+      // terlambat selesai tidak boleh membuka lock milik tugas yang lebih baru.
+      if (runtimeState.activeTaskId === taskId) {
+        runtimeState.activeTaskId = null;
+        runtimeState.busy = false;
+      }
     }
   }
 
