@@ -1628,9 +1628,10 @@ function validateSnapshotData(snapshot){
 }
 function normalizeMultiFileEntries(files){
  const used=new Set(),remap=new Map(),normalized=[];
+ let skipped=0;
  for(const item of files){
-  if(!item||!item.snapshot)continue;
-  try{validateSnapshotData(item.snapshot);}catch(error){continue;}
+  if(!item||!item.snapshot){skipped++;continue;}
+  try{validateSnapshotData(item.snapshot);}catch(error){skipped++;continue;}
   const originalId=item.id;
   let id=typeof originalId==="string"&&/^srtfile-[a-z0-9-]{1,80}$/.test(originalId)&&!used.has(originalId)?originalId:makeMultiFileId();
   while(used.has(id))id=makeMultiFileId();
@@ -1638,7 +1639,7 @@ function normalizeMultiFileEntries(files){
   if(!remap.has(originalId))remap.set(originalId,id);
   normalized.push({...item,id,name:String(item.name||"subtitle.srt")});
  }
- return {files:normalized,remap};
+ return {files:normalized,remap,skipped};
 }
 function getMultiFileById(id){return multiFileWorkspace.find(file=>file.id===id)||null;}
 function readLocalFileText(file){
@@ -1907,6 +1908,7 @@ function restoreAutosave(){
   const data=JSON.parse(raw);
   if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
    const normalized=normalizeMultiFileEntries(data.files);
+   if(!normalized.files.length)throw new Error("Autosave tidak memiliki file SRT valid.");
    multiFileWorkspace=normalized.files;
    const mappedActive=normalized.remap.get(data.activeFileId);
    activeMultiFileId=multiFileWorkspace.some(file=>file.id===mappedActive)?mappedActive:(multiFileWorkspace[0]?.id||null);
@@ -1916,7 +1918,7 @@ function restoreAutosave(){
   if(activeMultiFileId)loadMultiFile(activeMultiFileId,true);
   renderMultiFileList();
   const when=data.savedAt?new Date(data.savedAt).toLocaleString("id-ID"):"waktu tidak diketahui";
-  showAutosaveStatus("Autosave multi-file berhasil dipulihkan ("+when+").");
+  showAutosaveStatus("Autosave multi-file berhasil dipulihkan ("+when+")."+(typeof normalized!=="undefined"&&normalized.skipped?" "+normalized.skipped+" entri file tidak valid dilewati.":""));
  }catch(error){showAutosaveStatus("Autosave multi-file tidak dapat dipulihkan: "+error.message,true);}
 }
 function deleteAutosave(){
