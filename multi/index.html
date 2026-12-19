@@ -1058,7 +1058,7 @@ function resetPrompt(){
 }
 
 function parseSRT(source){
- const text=source.replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").trim();
+ const text=String(source||"").replace(/^\uFEFF/,"").replace(/\r\n?/g,"\n").trim();
  if(!text)return [];
  const blocks=text.split(/\n\s*\n/),result=[];
  for(const block of blocks){
@@ -1068,8 +1068,11 @@ function parseSRT(source){
   if(timeIndex<0)continue;
   const timestamp=lines[timeIndex].trim();
   const rawId=timeIndex>0?lines[timeIndex-1].trim():String(result.length+1);
-  const id=Number.parseInt(rawId,10);
-  if(!Number.isInteger(id)||id<0)continue;
+  // Jangan gunakan parseInt: "12abc" atau "12.5" tidak boleh berubah
+  // diam-diam menjadi ID 12 karena dapat memasangkan terjemahan ke dialog salah.
+  if(!/^\d+$/.test(rawId))continue;
+  const id=Number(rawId);
+  if(!Number.isSafeInteger(id)||id<0)continue;
   const subtitleText=lines.slice(timeIndex+1).join("\n").trim();
   if(!subtitleText)continue;
   result.push({id,timestamp,text:subtitleText});
@@ -1285,7 +1288,7 @@ function validateTranslation(raw,expected){
  const seen=new Set();
 
  for(const item of items){
-  if(!Number.isInteger(item.id)){
+  if(!Number.isSafeInteger(item.id)){
    throw new Error("Ada ID yang bukan angka valid.");
   }
 
