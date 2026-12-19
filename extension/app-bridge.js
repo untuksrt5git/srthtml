@@ -25,7 +25,7 @@
     if (message.type === "SRT_AUTOMATION_RESULT") {
       window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_RESULT",taskId:message.taskId,result:message.result,error:message.error}, APP_ORIGIN);
     } else if (message.type === "SRT_AUTOMATION_STATUS") {
-      window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_STATUS",message:message.message}, APP_ORIGIN);
+      window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_STATUS",taskId:message.taskId,message:message.message}, APP_ORIGIN);
     }
   });
 })();
