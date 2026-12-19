@@ -473,6 +473,9 @@ function dispatchAutoGeminiTask(){
  setAdaptiveStatus(`Mengirim satu kali ${task.items.length} dialog ke Gemini. ${adaptiveTaskSummary()}`);
  autoGeminiStartedTaskId=null;
  clearAutoGeminiTimers();
+ // Simpan current task sebelum menyerahkannya ke extension. Jika tab ditutup
+ // atau browser crash setelah postMessage, antrean tetap dapat dipulihkan.
+ persistAppState(false);
  autoGeminiAckTimer=setTimeout(()=>{
   failAutoGeminiHandshake(taskId,"Tidak ada konfirmasi penerimaan dari extension dalam 15 detik. Periksa apakah extension aktif dan tab Gemini terbuka.");
  },15000);
