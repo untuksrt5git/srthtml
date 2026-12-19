@@ -34,18 +34,24 @@ async function findGeminiTab() {
 
 async function sendToGeminiTab(tabId, task, returnTabId) {
   const routedTask = {...task, returnTabId};
+  const sendAndConfirm = async () => {
+    const response = await chrome.tabs.sendMessage(tabId, {type:"SRT_GEMINI_RUN",task:routedTask});
+    if (!response || response.ok !== true) {
+      throw new Error("Tab Gemini tidak mengonfirmasi penerimaan tugas oleh gemini-bridge.js.");
+    }
+    return response;
+  };
   try {
-    await chrome.tabs.sendMessage(tabId, {type:"SRT_GEMINI_RUN",task:routedTask});
-    return;
+    return await sendAndConfirm();
   } catch (firstError) {
     if (!chrome.scripting || !chrome.scripting.executeScript) {
-      throw new Error("Skrip penerima Gemini belum aktif dan browser tidak menyediakan API untuk memuatnya otomatis. Tutup tab Gemini, buka ulang, lalu coba lagi. Detail: " + (firstError.message || String(firstError)));
+      throw new Error("Bridge Gemini belum mengonfirmasi penerimaan tugas dan browser tidak menyediakan API untuk memuatnya otomatis. Muat ulang tab Gemini dan extension, lalu coba lagi. Detail: " + (firstError.message || String(firstError)));
     }
     try {
       await chrome.scripting.executeScript({target:{tabId},files:["gemini-bridge.js"]});
-      await chrome.tabs.sendMessage(tabId, {type:"SRT_GEMINI_RUN",task:routedTask});
+      return await sendAndConfirm();
     } catch (retryError) {
-      throw new Error("Skrip Gemini tidak dapat dimuat atau tidak merespons. Pastikan tab Gemini sudah selesai dimuat dan extension memiliki izin untuk gemini.google.com. Detail: " + (retryError.message || String(retryError)));
+      throw new Error("Bridge Gemini tidak dapat dimuat atau tidak mengonfirmasi penerimaan tugas. Periksa izin extension untuk gemini.google.com dan muat ulang tab Gemini. Detail: " + (retryError.message || String(retryError)));
     }
   }
 }
@@ -56,9 +62,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     const returnTabId = sender?.tab?.id;
     await rememberRequestingAppTab(returnTabId);
     const tab = await findGeminiTab();
-    if (!tab || !tab.id) throw new Error("Tab Gemini tidak ditemukan. Buka Gemini dan login terlebih dahulu.");
-    await sendToGeminiTab(tab.id, message.task, returnTabId);
-    sendResponse({ok:true});
+    if (!tab || !tab.id) throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
+    const bridgeAck = await sendToGeminiTab(tab.id, message.task, returnTabId);
+    sendResponse({ok:true,bridgeAccepted:true,taskId:bridgeAck.taskId || message.task?.taskId || null});
   })().catch(error => sendResponse({error:error.message || String(error)}));
   return true;
 });
