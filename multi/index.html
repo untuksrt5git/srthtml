@@ -162,7 +162,7 @@ IKUTI ATURAN KETAT BERIKUT TANPA KECUALI:
 
 <div class="subbox" id="adaptivePanel">
  <h3>Auto Translate + Auto Split + Auto Save</h3>
- <p class="note">Dengan ekstensi SRT Gemini Auto Bridge terpasang dan tab Gemini sudah login, aplikasi dapat mengirim tugas, membaca jawaban, memvalidasi ID, menyimpan hasil, lalu melanjutkan tugas berikutnya. Jika ekstensi belum terhubung, fungsi antrean manual tetap tersedia.</p>
+ <p class="note">Dengan ekstensi SRT Gemini Auto Bridge terpasang dan tab Gemini terbuka dalam sesi tamu yang dapat digunakan, aplikasi dapat mengirim tugas, membaca jawaban, memvalidasi ID, menyimpan hasil, lalu melanjutkan tugas berikutnya. Tidak perlu login. Jika ekstensi belum terhubung, fungsi antrean manual tetap tersedia.</p>
  <div class="notice" id="extensionStatus" aria-live="polite">Status ekstensi: belum diuji. Buka halaman ini melalui GitHub Pages, lalu pasang ekstensi SRT Gemini Auto Bridge di Vivaldi.</div>
  <button class="success" onclick="startAutoGemini()">Mulai Otomatis File Ini</button>
  <button class="success" onclick="startAutoGeminiAll()">Mulai Otomatis Semua File</button>
@@ -420,7 +420,7 @@ function processAdaptiveResponse(){
   const msg=err.message||"Respons tidak dapat dibaca.";
   if(/quota|rate.?limit|too many|limit reached|reached your limit|capacity|try again|network|offline|connection|sign.?in|log.?in|captcha|temporarily unavailable|temporarily|server error/i.test(msg)||/429|503|502/.test(msg)){
    adaptiveQueue.paused=true;
-   setAdaptiveStatus(`Kemungkinan gangguan sementara/login/limit. Tugas tetap tersimpan dan antrean dijeda. Detail: ${msg}`,true);
+   setAdaptiveStatus(`Kemungkinan gangguan sementara/pembatasan sesi/limit. Tugas tetap tersimpan dan antrean dijeda. Detail: ${msg}`,true);
    persistAppState(false);
    return;
   }
