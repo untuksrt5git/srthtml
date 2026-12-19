@@ -643,6 +643,7 @@ function deleteAutosave(){
 }
 
 function resetProject(){
+ if(autoGeminiInFlight){alert("Gemini masih memproses tugas aktif. Tunggu hasil atau timeout sebelum mereset proyek agar respons lama tidak masuk ke proyek baru.");return;}
  if(!confirm("Reset seluruh proyek? Semua hasil terjemahan, antrean, draf, dan autosave akan dihapus dari browser ini. Tindakan ini tidak dapat dibatalkan."))return;
  clearTimeout(autosaveTimer);
  clearTimeout(autoDispatchTimer);
@@ -750,8 +751,8 @@ function renderBatchCards(){
 }
 
 function splitMainBatch(batchIndex){
- if(autoGeminiMode){
-  alert("Jeda proses otomatis terlebih dahulu sebelum mengubah Sub-Batch.");
+ if(autoGeminiMode||autoGeminiInFlight){
+  alert("Tunggu tugas Gemini yang sedang berjalan selesai sebelum mengubah Sub-Batch.");
   return;
  }
  const batch=globalBatches[batchIndex];
@@ -822,7 +823,7 @@ function rebuildBatchStructureIfNeeded(){
   return null;
  }
  if(batchSize===builtBatchSize)return false;
- if(autoGeminiMode){
+ if(autoGeminiMode||autoGeminiInFlight){
   document.getElementById("batchSize").value=builtBatchSize;
   setAdaptiveStatus("Jeda proses otomatis terlebih dahulu sebelum mengubah ukuran Batch Utama.",true);
   return null;
@@ -1034,6 +1035,7 @@ function exportBackupJSON(){
 }
 
 function importBackupJSON(file){
+ if(autoGeminiInFlight){alert("Gemini masih memproses tugas aktif. Tunggu hasil atau timeout sebelum memuat cadangan.");return;}
  if(!file)return;
  const reader=new FileReader();
  reader.onerror=()=>alert("File cadangan gagal dibaca.");
@@ -1078,6 +1080,7 @@ function parseSRT(source){
 }
 
 function processSRT(){
+ if(autoGeminiMode||autoGeminiInFlight){alert("Tunggu tugas Gemini yang sedang berjalan selesai sebelum mengganti proyek SRT.");return;}
  const input=document.getElementById("srtFiles");
  const batchSize=Number(document.getElementById("batchSize").value);
  if(!input.files.length){
@@ -1688,7 +1691,7 @@ function persistAppState(showMessage=true){
 function loadMultiFile(id,skipCapture=false,fromAutoQueue=false){
  const file=getMultiFileById(id);
  if(!file||!file.snapshot)return false;
- if(autoGeminiMode&&!fromAutoQueue&&!switchingMultiFiles){
+ if((autoGeminiMode||autoGeminiInFlight)&&!fromAutoQueue&&!switchingMultiFiles){
   alert("Antrean Gemini sedang berjalan. Jeda proses terlebih dahulu sebelum berpindah file secara manual.");
   return false;
  }
@@ -1702,7 +1705,7 @@ function loadMultiFile(id,skipCapture=false,fromAutoQueue=false){
 }
 function activateMultiFile(id){loadMultiFile(id);}
 async function processMultiSRT(){
- if(autoGeminiMode){alert("Jeda proses Gemini sebelum menambahkan file.");return;}
+ if(autoGeminiMode||autoGeminiInFlight){alert("Tunggu tugas Gemini yang sedang berjalan selesai sebelum menambahkan file.");return;}
  const input=document.getElementById("srtFiles"),files=Array.from(input?.files||[]);
  if(!files.length){alert("Pilih satu atau beberapa file SRT terlebih dahulu.");return;}
  const batchSize=Number(document.getElementById("batchSize").value);
@@ -1731,7 +1734,7 @@ async function processMultiSRT(){
  alert(message);
 }
 function removeMultiFile(id){
- if(autoGeminiMode){alert("Jeda proses Gemini terlebih dahulu sebelum menghapus file.");return;}
+ if(autoGeminiMode||autoGeminiInFlight){alert("Tunggu tugas Gemini yang sedang berjalan selesai sebelum menghapus file.");return;}
  const file=getMultiFileById(id);if(!file)return;
  if(!confirm("Hapus "+file.name+" dari proyek? Hasil terjemahan file ini juga akan dihapus."))return;
  persistAppState(false);multiFileWorkspace=multiFileWorkspace.filter(item=>item.id!==id);
