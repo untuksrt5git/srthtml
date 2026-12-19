@@ -889,7 +889,11 @@ function applySnapshot(data){
   globalParsedData=data.parsedData;
   originalFileName=data.originalFileName||"subtitle";
   translationStorage=(data.translationStorage&&typeof data.translationStorage==="object")?data.translationStorage:{};
-  adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all"};
+  const validDialogIds=new Set(globalParsedData.map(item=>item.id));
+  const restoredFailedIds=Array.isArray(data.adaptiveQueue?.failedIds)
+   ? [...new Set(data.adaptiveQueue.failedIds.filter(id=>Number.isInteger(id)&&validDialogIds.has(id)))]
+   : [];
+  adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all",failedIds:restoredFailedIds};
   document.getElementById("batchSize").value=batchSize;
   if(typeof data.prompt==="string")document.getElementById("systemPrompt").value=(data.prompt===legacyDefaultPromptText?defaultPromptText:data.prompt);
 
