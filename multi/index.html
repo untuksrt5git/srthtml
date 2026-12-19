@@ -352,6 +352,14 @@ function processAdaptiveResponse(){
  if(!target){adaptiveQueue.paused=true;setAdaptiveStatus("Sub-batch sumber tugas tidak ditemukan. Antrean dijeda.",true);return;}
  const raw=document.getElementById("currentTranslatedInput").value.trim();
  if(!raw){adaptiveQueue.paused=true;setAdaptiveStatus("Respons Gemini kosong. Antrean dijeda dan tugas tetap tersimpan.",true);return;}
+ if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(raw)){
+  adaptiveQueue.paused=true;
+  autoGeminiMode=false;
+  multiFileAutoMode=false;
+  setAdaptiveStatus("Gemini menolak prompt karena terdeteksi konten seksual eksplisit. Respons dicatat; tugas tidak dipecah dan tidak dikirim ulang otomatis.",true);
+  persistAppState(false);
+  return;
+ }
  const batchSelector=document.getElementById("batchSelector");
  const subSelector=document.getElementById("subBatchSelector");
  if(batchSelector.value!==String(task.b)){
@@ -532,6 +540,15 @@ function handleAutoGeminiMessage(event){
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
    setAdaptiveStatus("Gemini tidak mengembalikan teks jawaban. Tugas tetap tersimpan untuk diperiksa.",true);
+   return;
+  }
+  if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(d.result)){
+   autoGeminiMode=false;
+   multiFileAutoMode=false;
+   adaptiveQueue.paused=true;
+   document.getElementById("currentTranslatedInput").value=d.result;
+   setAdaptiveStatus("Gemini menolak prompt karena terdeteksi konten seksual eksplisit. Respons dicatat; tugas tidak dipecah dan tidak dikirim ulang otomatis.",true);
+   persistAppState(false);
    return;
   }
   document.getElementById("currentTranslatedInput").value=d.result;
