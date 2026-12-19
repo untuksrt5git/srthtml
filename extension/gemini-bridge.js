@@ -1,7 +1,10 @@
 (() => {
-  // Hindari memasang listener ganda jika skrip pernah diinjeksi sebelumnya.
-  if (window.__SRT_GEMINI_BRIDGE_READY__) return;
-  window.__SRT_GEMINI_BRIDGE_READY__ = true;
+  // Lepas listener lama sebelum rebind, misalnya setelah extension di-Reload
+  // sementara tab Gemini tetap terbuka.
+  const previousListener = window.__SRT_GEMINI_BRIDGE_LISTENER__;
+  if (previousListener) {
+    try { chrome.runtime.onMessage.removeListener(previousListener); } catch (_) {}
+  }
 
   let busy = false;
   let activeTaskId = null;
@@ -424,11 +427,14 @@
     }
   }
 
-  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  const geminiMessageListener = (message, sender, sendResponse) => {
     if (message?.type !== "SRT_GEMINI_RUN") return;
     const taskId = message.task?.taskId || null;
     // Confirm receipt synchronously; execution reports progress/results separately.
     sendResponse({ok:true,accepted:true,taskId});
     void run(message.task);
-  });
+  };
+  chrome.runtime.onMessage.addListener(geminiMessageListener);
+  window.__SRT_GEMINI_BRIDGE_LISTENER__ = geminiMessageListener;
+  window.__SRT_GEMINI_BRIDGE_READY__ = true;
 })();
