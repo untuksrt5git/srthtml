@@ -1622,7 +1622,7 @@ function validateSnapshotData(snapshot){
  const storage=snapshot.translationStorage??{};
  if(typeof storage!=="object"||Array.isArray(storage))throw new Error("Penyimpanan terjemahan di dalam cadangan tidak valid.");
  for(const [key,value] of Object.entries(storage)){
-  if(!/^\\d+_\\d+$/.test(key)||typeof value!=="string")throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
+  if(!/^\d+_\d+$/.test(key)||typeof value!=="string")throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
  }
  return true;
 }
