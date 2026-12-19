@@ -1035,7 +1035,7 @@ function exportBackupJSON(){
 }
 
 function importBackupJSON(file){
- if(autoGeminiInFlight){alert("Gemini masih memproses tugas aktif. Tunggu hasil atau timeout sebelum memuat cadangan.");return;}
+ if(autoGeminiMode||autoGeminiInFlight){alert("Antrean Gemini masih berjalan atau tugas aktif belum selesai. Tunggu hasil atau jeda antrean sebelum memuat cadangan.");return;}
  if(!file)return;
  const reader=new FileReader();
  reader.onerror=()=>alert("File cadangan gagal dibaca.");
