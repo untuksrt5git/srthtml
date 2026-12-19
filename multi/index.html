@@ -347,8 +347,9 @@ function splitAdaptiveTask(task,reason){
   return false;
  }
  const mid=Math.ceil(task.items.length/2);
- const first={...task,items:task.items.slice(0,mid),depth:(task.depth||0)+1};
- const second={...task,items:task.items.slice(mid),depth:(task.depth||0)+1};
+ // Sub-batches created by splitting must receive fresh task IDs.
+ const first={...task,taskId:null,items:task.items.slice(0,mid),depth:(task.depth||0)+1};
+ const second={...task,taskId:null,items:task.items.slice(mid),depth:(task.depth||0)+1};
  adaptiveQueue.tasks.unshift(second);
  adaptiveQueue.current=first;
  setAdaptiveStatus(`Tugas gagal/parsial, dipecah menjadi ${first.items.length} + ${second.items.length} dialog. ${adaptiveTaskSummary()}`);
@@ -466,7 +467,11 @@ function dispatchAutoGeminiTask(){
  if(!adaptiveQueue.current)advanceAdaptiveQueue();
  const task=adaptiveQueue.current;
  if(!task){autoGeminiMode=false;return;}
- const taskId=`multi-${Date.now()}-${++autoGeminiTaskCounter}`;
+ // Persist the task identity before dispatch; reuse it after page restore.
+ if(typeof task.taskId!=="string"||!/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId)){
+  task.taskId=`multi-${Date.now()}-${++autoGeminiTaskCounter}`;
+ }
+ const taskId=task.taskId;
  autoGeminiInFlight=true;
  autoGeminiActiveTaskId=taskId;
  const payload={prompt:document.getElementById("systemPrompt").value.trim(),items:toAiJsonItems(task.items),taskId};
@@ -969,6 +974,8 @@ function applySnapshot(data){
    }
    if(!items.length)return null;
    const restored={b:task.b,s:task.s,items,depth:Number.isInteger(task.depth)&&task.depth>=0?Math.min(task.depth,32):0};
+    // Preserve the active task identity so pending results match after refresh.
+    if(typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId))restored.taskId=task.taskId;
    if(Number.isInteger(task.attempts)&&task.attempts>=0&&task.attempts<=3)restored.attempts=task.attempts;
    return restored;
   };
