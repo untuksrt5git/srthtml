@@ -6,11 +6,17 @@
     try { chrome.runtime.onMessage.removeListener(previousListener); } catch (_) {}
   }
 
-  let busy = false;
-  let activeTaskId = null;
-  const completedTaskIds = new Set();
+  // Status dibagi lintas injeksi ulang agar tugas aktif tidak terlupakan.
+  const runtimeState = window.__SRT_GEMINI_BRIDGE_RUNTIME__ ||
+    (window.__SRT_GEMINI_BRIDGE_RUNTIME__ = {
+      busy:false,
+      activeTaskId:null,
+      completedTaskIds:new Set()
+    });
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const status = (message,returnTabId) => chrome.runtime.sendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:activeTaskId});
+  const status = (message,returnTabId) => chrome.runtime.sendMessage({
+    type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:runtimeState.activeTaskId
+  });
 
   function findEditor() {
     const selectors = [
@@ -387,26 +393,26 @@
 
   function sendFinished(payload, taskId, recordCompleted=true) {
     if (taskId && recordCompleted) {
-      completedTaskIds.add(taskId);
-      if (completedTaskIds.size > 30) completedTaskIds.delete(completedTaskIds.values().next().value);
+      runtimeState.completedTaskIds.add(taskId);
+      if (runtimeState.completedTaskIds.size > 30) runtimeState.completedTaskIds.delete(runtimeState.completedTaskIds.values().next().value);
     }
     chrome.runtime.sendMessage({type:"SRT_GEMINI_FINISHED",...payload,taskId:taskId||null});
   }
 
   async function run(task) {
     const taskId = task?.taskId || null;
-    if (taskId && completedTaskIds.has(taskId)) return;
-    if (busy) {
+    if (taskId && runtimeState.completedTaskIds.has(taskId)) return;
+    if (runtimeState.busy) {
       // Pengiriman ulang taskId yang sama biasanya terjadi ketika ACK pertama
-      // terlambat. Jangan kirim hasil [busy] untuk task aktif yang sama karena
+      // terlambat. Jangan kirim hasil [runtimeState.busy] untuk task aktif yang sama karena
       // itu dapat menggagalkan antrean sebelum respons aslinya tiba.
-      if (taskId && taskId === activeTaskId) return;
+      if (taskId && taskId === runtimeState.activeTaskId) return;
       // Tugas berbeda ditolak tanpa mengganggu tugas yang sedang berjalan.
       sendFinished({
-        error:"[busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
+        error:"[runtimeState.busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
         status:"failed",
         returnTabId:task?.returnTabId
-      },taskId,taskId !== activeTaskId);
+      },taskId,taskId !== runtimeState.activeTaskId);
       return;
     }
     if (!task || !Array.isArray(task.items) || !task.items.length) {
@@ -414,8 +420,8 @@
       return;
     }
 
-    busy = true;
-    activeTaskId = taskId;
+    runtimeState.busy = true;
+    runtimeState.activeTaskId = taskId;
     try {
       const signInState = {notNowClicked:false};
       status("Memeriksa akses tamu dan menyiapkan prompt…",task.returnTabId);
@@ -467,8 +473,8 @@
       status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
       sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
     } finally {
-      if (activeTaskId === taskId) activeTaskId = null;
-      busy = false;
+      if (runtimeState.activeTaskId === taskId) runtimeState.activeTaskId = null;
+      runtimeState.busy = false;
     }
   }
 
