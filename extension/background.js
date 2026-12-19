@@ -72,6 +72,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // sebagai hasil gagal yang terikat taskId, bukan dibiarkan menjadi timeout ACK.
   void (async () => {
     await rememberRequestingAppTab(returnTabId);
+    // A result may have completed while the app page was reloading. Replay it
+    // under the same stable taskId instead of submitting the prompt a second time.
+    if (await deliverPendingResultForTask(returnTabId, taskId)) return;
     const tab = await findGeminiTab();
     if (!tab || !tab.id) {
       throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
@@ -159,6 +162,24 @@ async function deliverPendingResults(tabId) {
     }
   } catch (error) {
     console.warn("Could not replay pending Gemini results", error);
+  }
+}
+
+async function deliverPendingResultForTask(tabId, taskId) {
+  if (!Number.isInteger(tabId) || !taskId) return false;
+  try {
+    const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+    const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+    const item = pending.find(entry => entry.taskId === taskId &&
+      (!Number.isInteger(entry.returnTabId) || entry.returnTabId === tabId));
+    if (!item) return false;
+    await deliverToAppTab(tabId, {
+      type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error
+    });
+    return true;
+  } catch (error) {
+    console.warn("Could not replay matching Gemini result", error);
+    return false;
   }
 }
 
