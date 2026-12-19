@@ -170,9 +170,18 @@ async function deliverPendingResultForTask(tabId, taskId) {
   try {
     const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
-    const item = pending.find(entry => entry.taskId === taskId &&
-      (!Number.isInteger(entry.returnTabId) || entry.returnTabId === tabId));
+    const item = pending.find(entry => entry.taskId === taskId);
     if (!item) return false;
+    if (Number.isInteger(item.returnTabId) && item.returnTabId !== tabId) {
+      // Browser restart can assign a new tab ID. Reclaim only if the old
+      // origin tab no longer exists as this app; never steal from a live app tab.
+      try {
+        const oldTab = await chrome.tabs.get(item.returnTabId);
+        if (oldTab?.url?.startsWith("https://untuksrt5git.github.io/srthtml/")) return false;
+      } catch (_) {
+        // Old tab ID is gone; matching stable taskId may be claimed by resumed app.
+      }
+    }
     await deliverToAppTab(tabId, {
       type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error
     });
