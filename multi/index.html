@@ -270,11 +270,12 @@ function startAdaptiveQueue(){
  const rebuilt=rebuildBatchStructureIfNeeded();
  if(rebuilt===null)return;
  const saved=getSavedTranslationMap();
+ const failed=new Set(Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[]);
  const tasks=[];
  let missingTotal=0;
  globalBatches.forEach((batch,b)=>{
   batch.subs.forEach((sub,s)=>{
-   const missing=sub.filter(item=>!saved.has(item.id)).map(item=>({id:item.id,text:item.text}));
+   const missing=sub.filter(item=>!saved.has(item.id)&&!failed.has(item.id)).map(item=>({id:item.id,text:item.text}));
    missingTotal+=missing.length;
    if(missing.length)tasks.push({b,s,items:missing,depth:0});
   });
@@ -900,6 +901,36 @@ function applySnapshot(data){
   // Memulihkan susunan lama v2.9 atau konfigurasi per-Batch v3.0.
   globalBatches=buildBatches(globalParsedData,batchSize,legacySubSize,batchConfigs);
   builtBatchSize=batchSize;
+
+  // Pulihkan antrean secara aman dalam keadaan dijeda. Tugas aktif dapat
+  // dikirim ulang hanya setelah pengguna menekan Mulai Otomatis.
+  const savedIds=getSavedTranslationMap();
+  const failedIdSet=new Set(restoredFailedIds);
+  const restoreTask=task=>{
+   if(!task||!Number.isInteger(task.b)||!Number.isInteger(task.s))return null;
+   const source=globalBatches[task.b]?.subs[task.s];
+   if(!source||!Array.isArray(task.items))return null;
+   const sourceById=new Map(source.map(item=>[item.id,item]));
+   const items=task.items
+    .filter(item=>item&&Number.isInteger(item.id)&&sourceById.has(item.id)&&!savedIds.has(item.id)&&!failedIdSet.has(item.id))
+    .map(item=>({id:item.id,text:sourceById.get(item.id).text}));
+   if(!items.length)return null;
+   const restored={b:task.b,s:task.s,items,depth:Number.isInteger(task.depth)&&task.depth>=0?Math.min(task.depth,32):0};
+   if(Number.isInteger(task.attempts)&&task.attempts>=0&&task.attempts<=3)restored.attempts=task.attempts;
+   return restored;
+  };
+  const restoredCurrent=restoreTask(data.adaptiveQueue?.current);
+  const restoredTasks=Array.isArray(data.adaptiveQueue?.tasks)?data.adaptiveQueue.tasks.map(restoreTask).filter(Boolean):[];
+  adaptiveQueue={
+   tasks:restoredTasks,
+   current:restoredCurrent,
+   paused:true,
+   message:(restoredCurrent||restoredTasks.length)
+    ?"Antrean dipulihkan dan dijeda. Periksa tab Gemini, lalu tekan Mulai Otomatis untuk melanjutkan."
+    :"",
+   scope:"all",
+   failedIds:restoredFailedIds
+  };
 
   const selector=document.getElementById("batchSelector");
   selector.innerHTML="";
