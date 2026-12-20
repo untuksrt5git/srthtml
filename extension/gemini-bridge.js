@@ -8,7 +8,22 @@
   let activeTaskState = null;
   const completedTaskIds = new Set();
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const status = (message,returnTabId) => chrome.runtime.sendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
+
+  // Extension dapat di-reload ketika tab Gemini masih terbuka. Dalam kondisi itu
+  // runtime lama sudah invalid; abaikan pesan status/hasil tanpa unhandled rejection.
+  function safeRuntimeSendMessage(message) {
+    try {
+      if (!chrome?.runtime?.id || typeof chrome.runtime.sendMessage !== "function") {
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(chrome.runtime.sendMessage(message)).catch(() => null);
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
+  const status = (message,returnTabId) =>
+    safeRuntimeSendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
 
   function findEditor() {
     return document.querySelector('rich-textarea [contenteditable="true"]') ||
@@ -401,7 +416,7 @@
       completedTaskIds.add(taskId);
       if (completedTaskIds.size > 30) completedTaskIds.delete(completedTaskIds.values().next().value);
     }
-    chrome.runtime.sendMessage({type:"SRT_GEMINI_FINISHED",...payload,taskId:taskId||null});
+    safeRuntimeSendMessage({type:"SRT_GEMINI_FINISHED",...payload,taskId:taskId||null});
   }
 
   async function run(task) {
