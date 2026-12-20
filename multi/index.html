@@ -2166,12 +2166,25 @@ function resetProject(skipConfirm=false){
  renderMultiFileList();showAutosaveStatus("Proyek multi-file dikosongkan.");
 }
 function exportBackupJSON(){
- persistAppState(false);
  if(!multiFileWorkspace.length){alert("Belum ada proyek multi-file untuk dicadangkan.");return;}
- const backup={app:"SRT Multi-File Batch Translator",version:1,savedAt:new Date().toISOString(),activeFileId:activeMultiFileId,files:multiFileWorkspace};
- const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
- a.href=url;a.download="srt-multi-file-backup.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
- showAutosaveStatus("Cadangan seluruh file berhasil dibuat.");
+ try{
+  // Capture the live editor state directly. A backup must remain usable even
+  // when autosave is disabled or localStorage is full/unavailable.
+  captureActiveMultiFile();
+  const backup={app:"SRT Multi-File Batch Translator",version:1,savedAt:new Date().toISOString(),activeFileId:activeMultiFileId,files:multiFileWorkspace};
+  const blob=new Blob([JSON.stringify(backup,null,2)],{type:"application/json;charset=utf-8"});
+  if(blob.size>MAX_BACKUP_FILE_BYTES){
+   showAutosaveStatus("Cadangan melebihi batas impor 20 MB. Kurangi ukuran proyek atau ekspor file secara terpisah.",true);
+   alert("Ukuran cadangan melebihi batas 20 MB sehingga file tidak dibuat.");
+   return;
+  }
+  const url=URL.createObjectURL(blob),a=document.createElement("a");
+  a.href=url;a.download="srt-multi-file-backup.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
+  showAutosaveStatus("Cadangan seluruh file berhasil dibuat dari data terbaru di memori.");
+ }catch(error){
+  showAutosaveStatus("Cadangan gagal dibuat: "+(error?.message||String(error)),true);
+  alert("Cadangan gagal dibuat. Periksa data proyek dan coba lagi.");
+ }
 }
 const MAX_BACKUP_FILE_BYTES=20*1024*1024;
 let backupImportInProgress=false;
