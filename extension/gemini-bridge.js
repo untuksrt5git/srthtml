@@ -568,6 +568,10 @@
           reject(new Error("Background tidak menerima hasil Gemini: " + error.message));
           return;
         }
+        if (!response || response.ok !== true || response.persisted !== true) {
+          reject(new Error("Background belum mengonfirmasi penyimpanan durable hasil Gemini. Payload terminal dipertahankan untuk percobaan ulang tanpa mengirim ulang prompt."));
+          return;
+        }
         resolve();
       });
     });
