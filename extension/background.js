@@ -1,6 +1,7 @@
 const APP_URL_MATCH = "https://untuksrt5git.github.io/srthtml/*";
 const REQUEST_TAB_STORAGE_KEY = "srtLastRequestingAppTabId";
 const PENDING_RESULTS_KEY = "srtPendingGeminiResults";
+const ACTIVE_TASK_STORAGE_KEY = "srtActiveGeminiTask";
 let lastRequestingAppTabId = null;
 let pendingResultsWriteQueue = Promise.resolve();
 const pendingResultDeliveries = new Map();
@@ -24,6 +25,39 @@ function deliverPendingEntry(tabId, item) {
   });
   pendingResultDeliveries.set(key, operation);
   return operation;
+}
+
+async function readPersistedActiveTask() {
+  try {
+    const stored = await chrome.storage.local.get(ACTIVE_TASK_STORAGE_KEY);
+    const active = stored?.[ACTIVE_TASK_STORAGE_KEY];
+    return active && typeof active.taskId === "string" ? active : null;
+  } catch (error) {
+    console.warn("Could not read persisted active Gemini task", error);
+    throw error;
+  }
+}
+
+async function persistActiveTask(record) {
+  return withPendingResultsWriteLock(async () => {
+    const stored = await chrome.storage.local.get(ACTIVE_TASK_STORAGE_KEY);
+    const current = stored?.[ACTIVE_TASK_STORAGE_KEY];
+    if (current?.taskId && current.taskId !== record.taskId) {
+      throw new Error("Tugas Gemini lain masih tercatat aktif (" + current.taskId + "). Periksa tab Gemini sebelum melanjutkan.");
+    }
+    await chrome.storage.local.set({[ACTIVE_TASK_STORAGE_KEY]:record});
+  });
+}
+
+async function clearPersistedActiveTask(taskId) {
+  if (!taskId) return false;
+  return withPendingResultsWriteLock(async () => {
+    const stored = await chrome.storage.local.get(ACTIVE_TASK_STORAGE_KEY);
+    const current = stored?.[ACTIVE_TASK_STORAGE_KEY];
+    if (!current || current.taskId !== taskId) return false;
+    await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
+    return true;
+  });
 }
 
 async function rememberRequestingAppTab(tabId) {
@@ -98,6 +132,29 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     // A result may have completed while the app page was reloading. Replay it
     // under the same stable taskId instead of submitting the prompt a second time.
     if (await deliverPendingResultForTask(returnTabId, taskId)) return;
+    const persistedActive = await readPersistedActiveTask();
+    if (persistedActive) {
+      if (persistedActive.taskId === taskId) {
+        // The service worker may have restarted while Gemini was processing.
+        // Never submit again when the durable record exists but its watcher is gone.
+        const stillTracked = activeGeminiTasks.get(persistedActive.tabId);
+        if (stillTracked?.taskId === taskId) return;
+        const uncertain = {
+          taskId,
+          returnTabId,
+          error:"[task_state_unknown] Extension kehilangan status proses Gemini setelah restart. Prompt tidak dikirim ulang. Periksa percakapan Gemini; mulai ulang hanya setelah memastikan tugas lama tidak lagi berjalan."
+        };
+        const saved = await savePendingResult(uncertain);
+        if (saved) {
+          await clearPersistedActiveTask(taskId);
+          if (Number.isInteger(returnTabId)) await deliverPendingResults(returnTabId);
+        } else if (Number.isInteger(returnTabId)) {
+          if (await deliverPendingEntry(returnTabId,uncertain)) await clearPersistedActiveTask(taskId);
+        }
+        return;
+      }
+      throw new Error("Tugas Gemini lain masih tercatat aktif (" + persistedActive.taskId + "). Tugas baru ditahan agar tidak berjalan bersamaan.");
+    }
     const tab = await findGeminiTab();
     if (!tab || !tab.id) {
       throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
@@ -105,12 +162,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (activeGeminiTasks.has(tab.id)) {
       throw new Error("Tab Gemini sudah memiliki tugas aktif yang dipantau. Tugas baru tidak dikirim agar tidak menimpa identitas tugas sebelumnya.");
     }
+    // Persist the idempotency marker before the prompt can reach Gemini.
+    // If durable storage fails, fail closed rather than send an untracked task.
+    await persistActiveTask({tabId:tab.id,taskId,returnTabId,startedAt:Date.now()});
     activeGeminiTasks.set(tab.id,{taskId,returnTabId});
     try {
       await sendToGeminiTab(tab.id, task, returnTabId);
     } catch (error) {
       const active = activeGeminiTasks.get(tab.id);
       if (active?.taskId === taskId) activeGeminiTasks.delete(tab.id);
+      await clearPersistedActiveTask(taskId);
       throw error;
     }
   })().catch(async error => {
@@ -278,15 +339,24 @@ chrome.runtime.onMessage.addListener((message) => {
   void (async () => {
     const saved = await savePendingResult(message);
     const tabId = await getRequestingAppTabId(message);
+    if (saved) await clearPersistedActiveTask(message.taskId);
     if (Number.isInteger(tabId)) {
       if (saved) await deliverPendingResults(tabId);
-      else await deliverPendingEntry(tabId,message);
+      else if (await deliverPendingEntry(tabId,message)) await clearPersistedActiveTask(message.taskId);
     }
   })();
 });
 
 async function reportInterruptedGeminiTask(tabId, reason) {
-  const active = activeGeminiTasks.get(tabId);
+  let active = activeGeminiTasks.get(tabId);
+  if (!active) {
+    try {
+      const persisted = await readPersistedActiveTask();
+      if (persisted?.tabId === tabId) active = persisted;
+    } catch (_) {
+      return;
+    }
+  }
   if (!active) return;
   activeGeminiTasks.delete(tabId);
   const message = {
@@ -296,9 +366,10 @@ async function reportInterruptedGeminiTask(tabId, reason) {
     status:"interrupted"
   };
   const saved = await savePendingResult(message);
+  if (saved) await clearPersistedActiveTask(active.taskId);
   if (Number.isInteger(active.returnTabId)) {
     if (saved) await deliverPendingResults(active.returnTabId);
-    else await deliverPendingEntry(active.returnTabId,message);
+    else if (await deliverPendingEntry(active.returnTabId,message)) await clearPersistedActiveTask(active.taskId);
   }
 }
 
