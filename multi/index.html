@@ -469,6 +469,29 @@ function handleAutoGeminiMessage(event){
   autoGeminiInFlight=false;
   autoGeminiActiveTaskId=null;
   if(d.error){
+   if(String(d.error).startsWith("[gemini_refusal]")){
+    const task=adaptiveQueue.current;
+    if(task&&task.items.length>1){
+     const split=splitAdaptiveTask(task,d.error);
+     if(split){
+      setAdaptiveStatus("Gemini menolak batch. Sub-batch diperkecil otomatis; antrean tetap berjalan. "+adaptiveTaskSummary(),true);
+      persistAppState(false);
+      scheduleAutoGeminiNext();
+      return;
+     }
+    }
+    if(task&&task.items.length===1){
+     const failedId=task.items[0].id;
+     adaptiveQueue.failedIds=Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[];
+     if(!adaptiveQueue.failedIds.includes(failedId))adaptiveQueue.failedIds.push(failedId);
+     adaptiveQueue.current=null;
+     setAdaptiveStatus("Gemini tetap menolak dialog tunggal ID "+failedId+". ID ditandai gagal dan antrean berlanjut ke tugas berikutnya.",true);
+     persistAppState(false);
+     advanceAdaptiveQueue();
+     scheduleAutoGeminiNext();
+     return;
+    }
+   }
    autoGeminiMode=false;
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
