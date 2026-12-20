@@ -158,6 +158,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (await deliverPendingResultForTask(returnTabId, taskId)) return;
     const persistedActive = await readPersistedActiveTask();
     if (persistedActive) {
+      if (persistedActive.taskId === taskId && persistedActive.phase === "terminal") {
+        throw new Error("[task_terminal_unpersisted] Hasil tugas sebelumnya sudah mencapai status terminal tetapi belum berhasil disimpan. Periksa tab Gemini dan aplikasi sebelum membuat tugas baru.");
+      }
       if (persistedActive.taskId === taskId) {
         // The service worker may have restarted while Gemini was processing.
         // Never submit again when the durable record exists but its watcher is gone.
