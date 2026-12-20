@@ -1801,7 +1801,18 @@ function loadMultiFile(id,skipCapture=false,fromAutoQueue=false){
  return true;
 }
 function activateMultiFile(id){loadMultiFile(id);}
-async function processMultiSRT(){
+let multiFileImportInProgress=false;
+function processMultiSRT(){
+ if(multiFileImportInProgress){showAutosaveStatus("Penambahan file sedang berlangsung. Tunggu proses pembacaan selesai.");return;}
+ multiFileImportInProgress=true;
+ const button=document.querySelector('#srtFiles')?.parentElement?.querySelector('button');
+ if(button)button.disabled=true;
+ processMultiSRTInternal().finally(()=>{
+  multiFileImportInProgress=false;
+  if(button)button.disabled=false;
+ });
+}
+async function processMultiSRTInternal(){
  if(autoGeminiMode||autoGeminiInFlight){alert("Tunggu tugas Gemini yang sedang berjalan selesai sebelum menambahkan file.");return;}
  const input=document.getElementById("srtFiles"),files=Array.from(input?.files||[]);
  if(!files.length){alert("Pilih satu atau beberapa file SRT terlebih dahulu.");return;}
