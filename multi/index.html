@@ -465,7 +465,7 @@ function handleAutoGeminiMessage(event){
   }
   return;
  }
- if(d.type==="SRT_AUTO_STATUS"){setAdaptiveStatus("Gemini: "+d.message);return;}
+ if(d.type==="SRT_AUTO_STATUS"){if(!autoGeminiInFlight)return;setAdaptiveStatus("Gemini: "+d.message);return;}
  if(d.type==="SRT_AUTO_RESULT"){
   // Terima ekstensi lama tanpa taskId hanya bila satu tugas sedang menunggu.
   // Respons lama/duplikat diabaikan setelah kunci tugas dilepas.
@@ -1727,14 +1727,14 @@ function deleteAutosave(){
 function resetProject(skipConfirm=false){
  if(!skipConfirm&&!confirm("Reset proyek multi-file? Semua file dan progres terjemahan dalam proyek ini akan dihapus dari browser."))return;
  clearTimeout(autosaveTimer);clearTimeout(autoDispatchTimer);autosaveTimer=null;autoDispatchTimer=null;
- autoGeminiMode=false;multiFileAutoMode=false;autosaveDisabled=false;multiFileWorkspace=[];activeMultiFileId=null;
+ autoGeminiMode=false;multiFileAutoMode=false;autoGeminiInFlight=false;autoGeminiActiveTaskId=null;autosaveDisabled=false;multiFileWorkspace=[];activeMultiFileId=null;
  adaptiveQueue={tasks:[],current:null,paused:false,message:""};
  globalParsedData=[];globalBatches=[];originalFileName="subtitle";translationStorage={};
  try{localStorage.removeItem(AUTOSAVE_KEY);}catch(error){}
  document.getElementById("srtFiles").value="";document.getElementById("backupFile").value="";document.getElementById("batchSize").value="60";
  document.getElementById("systemPrompt").value=defaultPromptText;clearMultiFileActiveUI();
  document.getElementById("adaptiveStatus").textContent="Antrean belum dibuat.";
- document.getElementById("extensionStatus").textContent="Status ekstensi: belum diuji. Buka halaman multi-file ini melalui GitHub Pages dan pastikan ekstensi aktif.";
+ document.getElementById("extensionStatus").textContent="Reset lokal selesai. Tab Gemini tidak menerima perintah pembatalan dan proses di sana tidak disentuh.";
  document.getElementById("jsonCheckStatus").textContent="Pemeriksaan JSON otomatis siap. Tempel hasil terjemahan untuk memeriksa formatnya.";
  renderMultiFileList();showAutosaveStatus("Proyek multi-file dikosongkan.");
 }
