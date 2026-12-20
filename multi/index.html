@@ -2055,6 +2055,7 @@ function restoreAutosave(){
  try{
   const raw=localStorage.getItem(AUTOSAVE_KEY);
   if(!raw){renderMultiFileList();showAutosaveStatus("Autosave multi-file: belum ada proyek tersimpan.");return;}
+  if(raw.length>MAX_BACKUP_TEXT_CHARS)throw new Error("Data autosave melebihi batas aman 20 MB dan tidak dimuat.");
   const data=JSON.parse(raw);
   let skippedFiles=0;
   if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
@@ -2103,10 +2104,13 @@ function exportBackupJSON(){
  a.href=url;a.download="srt-multi-file-backup.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
  showAutosaveStatus("Cadangan seluruh file berhasil dibuat.");
 }
+const MAX_BACKUP_FILE_BYTES=20*1024*1024;
+const MAX_BACKUP_TEXT_CHARS=20*1024*1024;
 let backupImportInProgress=false;
 function importBackupJSON(file){
  if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini masih aktif. Jeda dan selesaikan tugas terlebih dahulu sebelum memuat cadangan.");return;}
  if(!file)return;
+ if(file.size>MAX_BACKUP_FILE_BYTES){alert("Ukuran file cadangan melebihi batas 20 MB. Impor dibatalkan.");return;}
  if(backupImportInProgress){showAutosaveStatus("Impor cadangan sedang berlangsung. Tunggu hingga selesai.");return;}
  backupImportInProgress=true;
  clearTimeout(autosaveTimer);autosaveTimer=null;
@@ -2118,7 +2122,10 @@ function importBackupJSON(file){
   reader.onload=event=>{
    try{
     if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini mulai berjalan saat file cadangan dibaca. Impor dibatalkan agar tugas aktif tidak tertimpa.");return;}
-    const data=JSON.parse(String(event.target.result||""));
+    const rawText=String(event.target.result||"");
+    if(rawText.length>MAX_BACKUP_TEXT_CHARS)throw new Error("Isi cadangan melebihi batas aman 20 MB.");
+    const data=JSON.parse(rawText);
+    if(!data||typeof data!=="object"||Array.isArray(data))throw new Error("Struktur utama cadangan tidak valid.");
     let nextWorkspace,nextActiveId,skippedFiles=0;
     if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
      const normalized=normalizeMultiFileEntries(data.files);
