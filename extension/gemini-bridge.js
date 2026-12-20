@@ -22,7 +22,7 @@
     ) || document.querySelector('button[aria-label*="Send"],button[aria-label*="Kirim"]');
   }
 
-  function readLastAnswer() {
+  function readLastAnswerSnapshot() {
     const selectors = [
       "model-response",
       "message-content",
@@ -47,8 +47,12 @@
       if (relation & Node.DOCUMENT_POSITION_PRECEDING) return 1;
       return 0;
     });
-    const last = ordered[ordered.length - 1];
-    return last ? (last.innerText || last.textContent || "").trim() : "";
+    const node = ordered[ordered.length - 1] || null;
+    return {node,text:node ? (node.innerText || node.textContent || "").trim() : ""};
+  }
+
+  function readLastAnswer() {
+    return readLastAnswerSnapshot().text;
   }
 
   function isActuallyVisible(element) {
@@ -337,29 +341,37 @@
     return extractCompleteJsonArray(text) || text;
   }
 
-  async function waitForAnswer(previous, expectedItems, timeoutMs=45000, taskState={notNowClicked:false}) {
+  async function waitForAnswer(previousSnapshot, expectedItems, timeoutMs=45000, taskState={notNowClicked:false}) {
     const start = Date.now();
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
       const generating = isGenerating();
-      const text = readLastAnswer();
+      const snapshot = readLastAnswerSnapshot();
+      const text = snapshot.text;
+      const isNewAnswer = !!text && (
+        text !== previousSnapshot?.text ||
+        (!!snapshot.node && snapshot.node !== previousSnapshot?.node)
+      );
 
-      if (text && text !== previous) {
+      if (isNewAnswer) {
+        // Penolakan adalah jawaban terminal. Identitas node ikut diperiksa
+        // agar penolakan berulang dengan teks identik tetap terdeteksi.
         if (isGeminiPolicyRefusal(text)) return text;
         if (text === last) stable++; else stable = 0;
         last = text;
         const hasExpectedIds = hasExpectedResponseIds(text, expectedItems);
-        // JSON ber-ID dapat diterima saat masih terdeteksi generating.
-        // Jawaban lain dipastikan stabil dan generating berhenti, lalu
-        // dikirim sebagai respons tidak valid agar Multi segera split.
         if (stable >= 2 && (hasExpectedIds || !generating)) return text;
       }
 
       await ensureGuestAccess(taskState,!generating);
     }
-    const latest = readLastAnswer();
-    if (latest && latest !== previous && !isGenerating()) return latest;
+    const latest = readLastAnswerSnapshot();
+    const isNewLatest = !!latest.text && (
+      latest.text !== previousSnapshot?.text ||
+      (!!latest.node && latest.node !== previousSnapshot?.node)
+    );
+    if (isNewLatest && !isGenerating()) return latest.text;
     throw new Error("Waktu tunggu jawaban Gemini habis setelah 45 detik. Jawaban belum selesai atau belum dapat dibaca; periksa tab Gemini.");
   }
 
@@ -394,7 +406,7 @@
       const signInState = {notNowClicked:false};
       status("Memeriksa akses tamu dan menyiapkan prompt…",task.returnTabId);
       await ensureGuestAccess(signInState);
-      const previous = readLastAnswer();
+      const previous = readLastAnswerSnapshot();
       const editor = findEditor();
       if (!isEditorReady(editor)) {
         if (isGuestChatBlocked()) {
