@@ -306,6 +306,27 @@
     return extractCompleteJsonArray(text) !== null;
   }
 
+  // Terima hanya objek yang memiliki ID dari tugas aktif dan teks terjemahan.
+  // Array parsial diperbolehkan; Multi menangani ID yang masih hilang.
+  function hasExpectedResponseIds(text, expectedItems) {
+    const json = extractCompleteJsonArray(text);
+    if (!json) return false;
+    try {
+      const parsed = JSON.parse(json);
+      if (!Array.isArray(parsed) || !parsed.length) return false;
+      const expected = new Set((expectedItems || []).map(item => Number(item.i ?? item.id)));
+      return parsed.every(item => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return false;
+        const id = Number(item.i ?? item.id ?? item.ID);
+        const value = item.t ?? item.text ?? item.translation;
+        return Number.isInteger(id) && expected.has(id) &&
+          typeof value === "string" && value.trim().length > 0;
+      });
+    } catch (_) {
+      return false;
+    }
+  }
+
   // Kenali penolakan kebijakan sebagai jawaban terminal, bukan menunggu JSON sampai timeout.
   function isGeminiPolicyRefusal(text) {
     return /(?:saya tidak dapat|i(?:'m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(String(text || ""));
@@ -316,33 +337,30 @@
     return extractCompleteJsonArray(text) || text;
   }
 
-  async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}) {
+  async function waitForAnswer(previous, expectedItems, timeoutMs=45000, taskState={notNowClicked:false}) {
     const start = Date.now();
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
       const generating = isGenerating();
-      // Baca jawaban lebih dahulu: Gemini kadang menampilkan prompt login
-      // setelah menjawab. Penolakan kebijakan harus tetap diteruskan ke Multi
-      // sebagai hasil terminal, bukan tertahan oleh pemeriksaan akses tamu.
       const text = readLastAnswer();
 
       if (text && text !== previous) {
         if (isGeminiPolicyRefusal(text)) return text;
         if (text === last) stable++; else stable = 0;
         last = text;
-        // Terima jawaban yang stabil setelah tombol stop hilang.
-        // Jika isi sudah berupa JSON array lengkap dan valid, jangan tertahan
-        // hanya karena indikator/tombol Gemini salah terbaca masih generating.
-        if (stable >= 3 && (!generating || looksLikeCompleteJsonArray(text))) return text;
+        const hasExpectedIds = hasExpectedResponseIds(text, expectedItems);
+        // JSON ber-ID dapat diterima saat masih terdeteksi generating.
+        // Jawaban lain dipastikan stabil dan generating berhenti, lalu
+        // dikirim sebagai respons tidak valid agar Multi segera split.
+        if (stable >= 2 && (hasExpectedIds || !generating)) return text;
       }
 
-      // Periksa akses tamu setelah memeriksa apakah sudah ada jawaban terminal.
       await ensureGuestAccess(taskState,!generating);
     }
     const latest = readLastAnswer();
     if (latest && latest !== previous && !isGenerating()) return latest;
-    throw new Error("Waktu tunggu jawaban Gemini habis. Jawaban belum berhasil dibaca otomatis; periksa tab Gemini.");
+    throw new Error("Waktu tunggu jawaban Gemini habis setelah 45 detik. Jawaban belum selesai atau belum dapat dibaca; periksa tab Gemini.");
   }
 
   function sendFinished(payload, taskId, recordCompleted=true) {
@@ -399,11 +417,19 @@
       if (!send) throw new Error("Tombol Kirim Gemini tidak ditemukan. Periksa kolom pesan.");
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
-      const rawResult = await waitForAnswer(previous,240000,signInState);
+      const rawResult = await waitForAnswer(previous,task.items,45000,signInState);
       if (isGeminiPolicyRefusal(rawResult)) {
         sendFinished({
-          error:"[gemini_refusal] Gemini menolak memproses prompt karena terdeteksi konten seksual eksplisit.",
+          error:"[gemini_refusal] Gemini menolak memproses prompt.",
           status:"blocked",
+          returnTabId:task.returnTabId
+        },taskId);
+        return;
+      }
+      if (!hasExpectedResponseIds(rawResult,task.items)) {
+        sendFinished({
+          error:"[gemini_invalid_response] Gemini memberikan jawaban, tetapi JSON tidak memiliki ID dialog yang cocok dengan tugas aktif.",
+          status:"invalid_response",
           returnTabId:task.returnTabId
         },taskId);
         return;
