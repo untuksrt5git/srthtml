@@ -1083,15 +1083,20 @@ function applySnapshot(data){
    return restored;
   };
   const restoredCurrent=restoreTask(data.adaptiveQueue?.current,true);
-  // Queued tasks must receive a fresh identity only when dispatched.
-  const restoredTasks=Array.isArray(data.adaptiveQueue?.tasks)?data.adaptiveQueue.tasks.map(task=>restoreTask(task,false)).filter(Boolean):[];
+  const rejectedCurrent=!!data.adaptiveQueue?.current&&!restoredCurrent;
+  // If the active payload is corrupt, discard the saved queue as a unit.
+  // Rebuilding it from unsaved dialogs avoids reusing a stale taskId or skipping work.
+  const restoredTasks=rejectedCurrent?[]:
+   (Array.isArray(data.adaptiveQueue?.tasks)?data.adaptiveQueue.tasks.map(task=>restoreTask(task,false)).filter(Boolean):[]);
   adaptiveQueue={
    tasks:restoredTasks,
    current:restoredCurrent,
    paused:true,
-   message:(restoredCurrent||restoredTasks.length)
-    ?"Antrean dipulihkan dan dijeda. Periksa tab Gemini, lalu tekan Mulai Otomatis untuk melanjutkan."
-    :"",
+   message:rejectedCurrent
+    ?"Tugas aktif di cadangan tidak valid. Antrean lama tidak dipulihkan; buat antrean baru agar dialog yang belum tersimpan tidak terlewat."
+    :(restoredCurrent||restoredTasks.length)
+     ?"Antrean dipulihkan dan dijeda. Periksa tab Gemini, lalu tekan Mulai Otomatis untuk melanjutkan."
+     :"",
    scope:"all",
    failedIds:restoredFailedIds
   };
