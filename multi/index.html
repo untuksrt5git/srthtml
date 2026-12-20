@@ -477,8 +477,14 @@ function clearAutoGeminiTimers(){
  if(autoGeminiResultTimer!==null){clearTimeout(autoGeminiResultTimer);autoGeminiResultTimer=null;}
 }
 
+function invalidateAutoGeminiTaskId(taskId){
+ const task=adaptiveQueue.current;
+ if(task&&task.taskId===taskId)delete task.taskId;
+}
+
 function failAutoGeminiHandshake(taskId,message){
  if(autoGeminiActiveTaskId!==taskId||!autoGeminiInFlight)return;
+ invalidateAutoGeminiTaskId(taskId);
  clearAutoGeminiTimers();
  autoGeminiInFlight=false;
  autoGeminiActiveTaskId=null;
@@ -573,6 +579,7 @@ function handleAutoGeminiMessage(event){
    }
   }else{
    clearAutoGeminiTimers();
+   invalidateAutoGeminiTaskId(d.taskId);
    autoGeminiInFlight=false;
    autoGeminiActiveTaskId=null;
    autoGeminiStartedTaskId=null;
@@ -647,6 +654,7 @@ function handleAutoGeminiResult(d){
   autoGeminiStartedTaskId=null;
   if(d.error){
    processingFailed=true;
+   invalidateAutoGeminiTaskId(d.taskId);
    if(String(d.error).startsWith("[gemini_refusal]")){
     pauseAdaptiveQueueForGeminiRefusal(d.error);
     return;
@@ -660,6 +668,7 @@ function handleAutoGeminiResult(d){
   }
   if(typeof d.result!=="string"||!d.result.trim()){
    processingFailed=true;
+   invalidateAutoGeminiTaskId(d.taskId);
    autoGeminiMode=false;
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
@@ -669,6 +678,7 @@ function handleAutoGeminiResult(d){
   }
   if(isGeminiPolicyRefusalResponse(d.result)){
    processingFailed=true;
+   invalidateAutoGeminiTaskId(d.taskId);
    document.getElementById("currentTranslatedInput").value=d.result;
    pauseAdaptiveQueueForGeminiRefusal("isi respons Gemini dikenali sebagai penolakan kebijakan.");
    return;
@@ -681,6 +691,7 @@ function handleAutoGeminiResult(d){
  
  } catch(error) {
   autoGeminiPendingReceipt=null;
+  invalidateAutoGeminiTaskId(d.taskId);
   processingFailed=true;
   autoGeminiMode=false;
   multiFileAutoMode=false;
