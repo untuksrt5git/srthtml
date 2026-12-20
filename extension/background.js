@@ -229,6 +229,18 @@ async function deliverPendingResultForTask(tabId, taskId) {
       } catch (_) {
         // Old tab ID is gone; matching stable taskId may be claimed by resumed app.
       }
+      const claimed = await withPendingResultsWriteLock(async () => {
+        const latest = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+        const entries = Array.isArray(latest?.[PENDING_RESULTS_KEY]) ? latest[PENDING_RESULTS_KEY] : [];
+        const index = entries.findIndex(entry => entry.taskId === taskId);
+        if (index < 0) return null;
+        if (entries[index].returnTabId !== item.returnTabId) return null;
+        entries[index] = {...entries[index],returnTabId:tabId};
+        await chrome.storage.local.set({[PENDING_RESULTS_KEY]:entries});
+        return entries[index];
+      });
+      if (!claimed) return false;
+      Object.assign(item,claimed);
     }
     await deliverPendingEntry(tabId,item);
     return true;
@@ -238,15 +250,15 @@ async function deliverPendingResultForTask(tabId, taskId) {
   }
 }
 
-chrome.runtime.onMessage.addListener((message) => {
-  if (message?.type !== "SRT_APP_RESULT_ACK" || !message.taskId) return;
+chrome.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type !== "SRT_APP_RESULT_ACK" || !message.taskId || !Number.isInteger(sender?.tab?.id)) return;
   void withPendingResultsWriteLock(async () => {
     const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
-    const remaining = pending.filter(item => item.taskId !== message.taskId);
-    if (remaining.length !== pending.length) {
-      await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
-    }
+    const owned = pending.some(item => item.taskId === message.taskId && item.returnTabId === sender.tab.id);
+    if (!owned) return;
+    const remaining = pending.filter(item => item.taskId !== message.taskId || item.returnTabId !== sender.tab.id);
+    await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
   }).catch(error => {
     console.warn("Could not acknowledge processed Gemini result", error);
   });
