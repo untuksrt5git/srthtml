@@ -473,6 +473,23 @@ function dispatchAutoGeminiTask(){
  if(!adaptiveQueue.current)advanceAdaptiveQueue();
  const task=adaptiveQueue.current;
  if(!task){autoGeminiMode=false;return;}
+ // A processed receipt can survive a crash between saving translated data and
+ // clearing the active queue entry. Never submit that completed payload again.
+ if(typeof task.taskId==="string"&&autoGeminiProcessedTaskIds.includes(task.taskId)){
+  const saved=getSavedTranslationMap();
+  if(task.items.length&&task.items.every(item=>saved.has(item.id))){
+   acknowledgeAutoGeminiResult(task.taskId);
+   adaptiveQueue.current=null;
+   advanceAdaptiveQueue();
+   persistAppState(false);
+   if(autoGeminiMode&&!adaptiveQueue.paused&&adaptiveQueue.current)scheduleAutoGeminiNext();
+   return;
+  }
+  // The previous result was handled but did not complete this task (for
+  // example, a network/extension error). A deliberate retry needs a new ID,
+  // otherwise a stale unacknowledged result could be replayed as the retry.
+  delete task.taskId;
+ }
  // Persist the task identity before dispatch; reuse it after page restore.
  if(typeof task.taskId!=="string"||!/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId)){
   const uniqueSuffix=typeof crypto!=="undefined"&&typeof crypto.randomUUID==="function"
