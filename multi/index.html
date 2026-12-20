@@ -255,6 +255,7 @@ let multiFileWorkspace=[];
 let activeMultiFileId=null;
 let switchingMultiFiles=false;
 let multiFileAutoMode=false;
+let autoGeminiPendingReceipt=null;
 
 function setAdaptiveStatus(message,isError=false){
  const el=document.getElementById("adaptiveStatus");
@@ -669,12 +670,14 @@ function handleAutoGeminiResult(d){
    pauseAdaptiveQueueForGeminiRefusal("isi respons Gemini dikenali sebagai penolakan kebijakan.");
    return;
   }
+  autoGeminiPendingReceipt={taskId:d.taskId,resultId};
   document.getElementById("currentTranslatedInput").value=d.result;
   inspectTranslationInput();
   processAdaptiveResponse();
   scheduleAutoGeminiNext();
  
  } catch(error) {
+  autoGeminiPendingReceipt=null;
   processingFailed=true;
   autoGeminiMode=false;
   multiFileAutoMode=false;
@@ -702,6 +705,7 @@ function handleAutoGeminiResult(d){
     }
    }
   }
+  autoGeminiPendingReceipt=null;
   if(!processingFailed)Promise.resolve().then(()=>acknowledgeAutoGeminiResult(d.taskId,resultId));
  }
 }
@@ -1861,6 +1865,7 @@ function captureActiveMultiFile(){
  if(file)file.snapshot=getAppSnapshot();
 }
 function persistAppState(showMessage=true,processedReceipt=null){
+ processedReceipt=processedReceipt||autoGeminiPendingReceipt;
  if(restoringState||switchingMultiFiles||!globalParsedData.length||autosaveDisabled)return false;
  try{
   captureActiveMultiFile();
