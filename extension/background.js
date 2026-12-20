@@ -50,9 +50,39 @@ async function sendToGeminiTab(tabId, task, returnTabId) {
   }
 }
 
+async function sendCancelToGeminiTab(tabId, taskId) {
+  const message = {type:"SRT_GEMINI_CANCEL",taskId};
+  try {
+    await chrome.tabs.sendMessage(tabId,message);
+    return {ok:true};
+  } catch (firstError) {
+    if (!chrome.scripting || !chrome.scripting.executeScript) {
+      return {ok:false,error:"Tab Gemini tidak dapat menerima perintah berhenti."};
+    }
+    try {
+      await chrome.scripting.executeScript({target:{tabId},files:["gemini-bridge.js"]});
+      await chrome.tabs.sendMessage(tabId,message);
+      return {ok:true};
+    } catch (error) {
+      return {ok:false,error:error.message || String(error)};
+    }
+  }
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "SRT_AUTOMATION_START") return;
   (async () => {
+    if (message.task?.cancel === true) {
+      const taskId = message.task.taskId;
+      if (!taskId) throw new Error("ID tugas pembatalan tidak valid.");
+      const tab = await findGeminiTab();
+      if (!tab || !tab.id) {
+        sendResponse({ok:false,error:"Tab Gemini tidak ditemukan; proyek Multi tetap akan direset."});
+        return;
+      }
+      sendResponse(await sendCancelToGeminiTab(tab.id,taskId));
+      return;
+    }
     const returnTabId = sender?.tab?.id;
     await rememberRequestingAppTab(returnTabId);
     const tab = await findGeminiTab();
