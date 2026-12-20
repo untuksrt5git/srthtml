@@ -363,11 +363,16 @@
     return extractCompleteJsonArray(text) || text;
   }
 
-  async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}) {
+  async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}, expectedPath=location.pathname) {
     const start = Date.now();
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
+      // Jangan kaitkan jawaban percakapan lain dengan tugas ini.
+      // Navigasi SPA dapat mengganti percakapan tanpa reload penuh.
+      if (location.pathname !== expectedPath) {
+        throw new Error("[conversation_changed] Percakapan Gemini berubah ketika tugas masih berjalan. Respons dari percakapan lain tidak akan digunakan; periksa tab Gemini sebelum melanjutkan.");
+      }
       const generating = isGenerating();
       // Selama Gemini sedang menghasilkan jawaban, editor dapat berubah status.
       // Dialog login tetap ditangani, tetapi status editor non-dialog tidak dipakai
@@ -453,7 +458,7 @@
       if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan. Tidak ada tombol lain di halaman yang diklik.");
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
-      const rawResult = await waitForAnswer(previous,240000,signInState);
+      const rawResult = await waitForAnswer(previous,240000,signInState,location.pathname);
       if (isGeminiPolicyRefusal(rawResult)) {
         sendFinished({
           error:"[gemini_refusal] Gemini menolak memproses prompt karena terdeteksi konten seksual eksplisit. Antrean dijeda; prompt tidak dipecah atau dikirim ulang otomatis.",
