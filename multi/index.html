@@ -1905,7 +1905,9 @@ async function processMultiSRTInternal(){
  if(!files.length){alert("Pilih satu atau beberapa file SRT terlebih dahulu.");return;}
  const batchSize=Number(document.getElementById("batchSize").value);
  if(!Number.isInteger(batchSize)||batchSize<1||batchSize>600){alert("Ukuran Batch Utama harus berupa angka 1 sampai 600.");return;}
- autosaveDisabled=false;persistAppState(false);
+ autosaveDisabled=false;
+ if(globalParsedData.length&&!persistAppState(false)){alert("Autosave proyek aktif gagal. Penambahan file dibatalkan agar perubahan sebelumnya tidak tertimpa.");return;}
+ const workspaceBeforeImport=multiFileWorkspace.slice(),previousActiveFileId=activeMultiFileId;
  const added=[],errors=[],candidates=[],seenNames=new Set(multiFileWorkspace.map(item=>String(item.name||"").trim().toLocaleLowerCase()));
  for(const file of files){
   if(!/\.srt$/i.test(file.name)){errors.push(file.name+": bukan file SRT.");continue;}
@@ -1928,7 +1930,17 @@ async function processMultiSRTInternal(){
   added.push({id:id,name:candidate.file.name,count:candidate.parsed.length});
  }
  input.value="";
- if(added.length){loadMultiFile(added[added.length-1].id,true);persistAppState();}
+ if(added.length){
+  loadMultiFile(added[added.length-1].id,true);
+  if(!persistAppState()){
+   multiFileWorkspace=workspaceBeforeImport;
+   activeMultiFileId=previousActiveFileId;
+   if(previousActiveFileId)loadMultiFile(previousActiveFileId,true);
+   else clearMultiFileActiveUI();
+   added.splice(0,added.length);
+   errors.push("Autosave gagal karena kapasitas penyimpanan browser tidak mencukupi. File baru dibatalkan; ekspor cadangan atau kosongkan ruang lalu coba lagi.");
+  }
+ }
  renderMultiFileList();
  let message="Berhasil menambahkan "+added.length+" file";
  if(added.length)message+=":\n"+added.map(x=>"• "+x.name+" — "+x.count+" dialog").join("\n");
