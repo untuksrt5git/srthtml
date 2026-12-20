@@ -70,32 +70,30 @@
   }
 
   function readLastAnswer() {
-    const selectors = [
+    // Gunakan satu tingkat selector saja: jangan campur root respons dengan
+    // anaknya (message-content/structured-content), karena urutan DOM antara
+    // elemen ancestor dan descendant bukan urutan respons yang dapat diandalkan.
+    const selectorPriority = [
       "model-response",
-      "message-content",
       "[data-test-id*='model-response']",
+      "message-content",
       ".model-response-text",
       ".response-container",
       ".markdown-main-panel",
       "structured-content"
     ];
-    const candidates = new Set();
-    for (const selector of selectors) {
-      for (const node of document.querySelectorAll(selector)) {
+    for (const selector of selectorPriority) {
+      const nodes = [...document.querySelectorAll(selector)];
+      // querySelectorAll sudah mengikuti urutan dokumen; pilih respons terakhir
+      // yang terlihat dan memiliki teks, tanpa comparator ancestor/descendant.
+      for (let i = nodes.length - 1; i >= 0; i--) {
+        const node = nodes[i];
         if (!isActuallyVisible(node)) continue;
         const text = (node.innerText || node.textContent || "").trim();
-        if (text) candidates.add(node);
+        if (text) return text;
       }
     }
-    const ordered = [...candidates].sort((a, b) => {
-      if (a === b) return 0;
-      const relation = a.compareDocumentPosition(b);
-      if (relation & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
-      if (relation & Node.DOCUMENT_POSITION_PRECEDING) return 1;
-      return 0;
-    });
-    const last = ordered[ordered.length - 1];
-    return last ? (last.innerText || last.textContent || "").trim() : "";
+    return "";
   }
 
   function isActuallyVisible(element) {
@@ -393,10 +391,10 @@
       if (text && text !== previous) {
         if (text === last) stable++; else stable = 0;
         last = text;
-        // Terima jawaban yang stabil setelah tombol stop hilang.
-        // Jika isi sudah berupa JSON array lengkap dan valid, jangan tertahan
-        // hanya karena indikator/tombol Gemini salah terbaca masih generating.
-        if (stable >= 3 && (isGeminiPolicyRefusal(text) || !generating || looksLikeCompleteJsonArray(text))) return text;
+        // JSON yang tampak lengkap saat tombol stop masih aktif belum tentu
+        // final: Gemini dapat melanjutkan atau menambahkan isi setelahnya.
+        // Tunggu indikator generasi berhenti sebelum meneruskan hasil apa pun.
+        if (stable >= 3 && !generating) return text;
       }
     }
     // Jangan pernah mengirim teks terakhir sebagai hasil hanya karena timeout.
