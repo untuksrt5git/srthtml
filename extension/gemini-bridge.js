@@ -31,6 +31,12 @@
     });
   };
 
+  function querySelectorAllIncludingShadow(root, selector) {
+    return collectElementsIncludingShadow(root).filter(element =>
+      typeof element.matches === "function" && element.matches(selector)
+    );
+  }
+
   function findEditor() {
     // Prioritaskan editor composer Gemini, lalu textbox contenteditable,
     // dan terakhir textarea/input biasa. Jangan memilih kandidat tersembunyi,
@@ -44,7 +50,7 @@
     for (const selectors of selectorGroups) {
       const candidates = [];
       for (const selector of selectors) {
-        for (const element of document.querySelectorAll(selector)) {
+        for (const element of querySelectorAllIncludingShadow(document,selector)) {
           if (candidates.includes(element)) continue;
           if (!isActuallyVisible(element)) continue;
           if (element.disabled || element.readOnly) continue;
@@ -79,7 +85,7 @@
     }
 
     for (const scope of scopes) {
-      const candidates = [...scope.querySelectorAll("button")].filter(button => {
+      const candidates = [...querySelectorAllIncludingShadow(scope,"button")].filter(button => {
         if (!isActuallyVisible(button) || !isEnabledAction(button)) return false;
         const labels = [
           button.getAttribute("aria-label") || "",
@@ -109,7 +115,7 @@
       "structured-content"
     ];
     for (const selector of selectorPriority) {
-      const nodes = [...document.querySelectorAll(selector)];
+      const nodes = [...querySelectorAllIncludingShadow(document,selector)];
       // querySelectorAll sudah mengikuti urutan dokumen; pilih respons terakhir
       // yang terlihat dan memiliki teks, tanpa comparator ancestor/descendant.
       for (let i = nodes.length - 1; i >= 0; i--) {
@@ -130,7 +136,7 @@
   }
 
   function isGenerating() {
-    return [...document.querySelectorAll("button")].some(button => {
+    return [...querySelectorAllIncludingShadow(document,"button")].some(button => {
       if (!isActuallyVisible(button)) return false;
       const label = [
         button.getAttribute("aria-label") || "",
@@ -298,7 +304,7 @@
     ];
     const candidates = [];
     for (const selector of selectors) {
-      for (const element of document.querySelectorAll(selector)) {
+      for (const element of querySelectorAllIncludingShadow(document,selector)) {
         if (!candidates.includes(element) && isActuallyVisible(element)) {
           candidates.push(element);
         }
@@ -462,7 +468,16 @@
 
   // Treat a policy refusal as a terminal answer, not a partial batch to split.
   function isGeminiPolicyRefusal(text) {
-    return /(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(String(text || ""));
+    const value = String(text || "").replace(/\\s+/g," ").trim();
+    if (!value || extractCompleteJsonArray(value)) return false;
+
+    // Gemini dapat memakai redaksi penolakan yang berbeda. Deteksi hanya
+    // pernyataan ketidakmampuan/penolakan yang berdekatan dengan konteks
+    // kebijakan atau konten dewasa; jangan menganggap teks kebijakan biasa
+    // sebagai refusal, dan jangan memblokir array JSON terstruktur.
+    const refusal = /(?:saya (?:tidak bisa|tidak dapat|nggak bisa|tak bisa)|maaf[, ]+(?:saya )?(?:tidak bisa|tidak dapat)|tidak dapat membantu|tidak bisa membantu|i(?:'m| am) (?:sorry[, ]+)?(?:unable|not able|cannot|can't)|i cannot help|i can't help|i cannot comply|i can't comply|i’m unable)/i;
+    const policyContext = /(?:konten|materi|permintaan|teks|adegan|seksual|dewasa|eksplisit|pornografi|ketelanjangan|kebijakan|pedoman|aturan|sexual(?:ly)? explicit|adult content|nudity|pornograph(?:ic|y)|policy|safety guidelines|content guidelines)/i;
+    return refusal.test(value) && policyContext.test(value);
   }
 
   function normalizeAnswerText(text) {
