@@ -322,6 +322,7 @@
 
   function extractCompleteJsonArray(text) {
     if (typeof text !== "string" || !text) return null;
+    let latestMatchingArray = null;
     for (let start = 0; start < text.length; start++) {
       if (text[start] !== "[") continue;
       let depth = 0, inString = false, escaped = false;
@@ -340,13 +341,22 @@
           if (depth === 0) {
             const candidate = text.slice(start, i + 1);
             try {
-              if (Array.isArray(JSON.parse(candidate))) return candidate;
+              const parsed = JSON.parse(candidate);
+              if (Array.isArray(parsed) && parsed.length && parsed.every(entry =>
+                entry && typeof entry === "object" && !Array.isArray(entry) &&
+                ((Object.keys(entry).length === 2 && Object.prototype.hasOwnProperty.call(entry,"i") &&
+                  Object.prototype.hasOwnProperty.call(entry,"t")) ||
+                 (Object.keys(entry).length === 2 && Object.prototype.hasOwnProperty.call(entry,"id") &&
+                  Object.prototype.hasOwnProperty.call(entry,"text")))
+              )) latestMatchingArray = candidate;
             } catch (_) { break; }
           }
         }
       }
     }
-    return null;
+    // If Gemini includes an input/example array before its actual answer,
+    // use the last complete array matching the strict translation item schema.
+    return latestMatchingArray;
   }
 
   function looksLikeCompleteJsonArray(text) {
