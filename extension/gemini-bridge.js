@@ -546,7 +546,7 @@
   }
 
   async function sendFinished(payload, taskId, recordCompleted=true) {
-    let safePayload = payload;
+    let safePayload = {...(payload || {}),resultId:payload?.resultId || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "result-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2))};
     if (typeof payload?.result === "string" &&
         getUtf8ByteLength(payload.result) > MAX_GEMINI_RESULT_BYTES) {
       safePayload = {
