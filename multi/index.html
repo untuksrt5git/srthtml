@@ -2225,7 +2225,14 @@ function importBackupJSON(file){
     multiFileWorkspace=nextWorkspace;activeMultiFileId=nextActiveId;
     autosaveDisabled=false;
     if(activeMultiFileId)loadMultiFile(activeMultiFileId,true);
-    persistAppState(false);renderMultiFileList();showAutosaveStatus("Cadangan multi-file berhasil dimuat."+(skippedFiles?" "+skippedFiles+" entri file tidak valid dilewati.":""));
+    const persisted=persistAppState(false);
+    renderMultiFileList();
+    if(!persisted){
+     showAutosaveStatus("Cadangan dimuat ke sesi ini, tetapi autosave gagal. Ekspor cadangan lagi sebelum menutup atau memuat ulang halaman.",true);
+     alert("Cadangan berhasil dibuka di sesi ini, tetapi belum tersimpan otomatis. Ekspor ulang cadangan sebelum menutup halaman.");
+     return;
+    }
+    showAutosaveStatus("Cadangan multi-file berhasil dimuat."+(skippedFiles?" "+skippedFiles+" entri file tidak valid dilewati.":""));
     alert("Berhasil memulihkan "+multiFileWorkspace.length+" file SRT."+(skippedFiles?" ("+skippedFiles+" entri tidak valid dilewati).":"."));
    }catch(error){alert("Cadangan tidak dapat dimuat: "+error.message);}
    finally{finishImport();}
