@@ -1,6 +1,12 @@
 const APP_URL_MATCH = "https://untuksrt5git.github.io/srthtml/*";
 const REQUEST_TAB_STORAGE_KEY = "srtLastRequestingAppTabId";
 const PENDING_RESULTS_KEY = "srtPendingGeminiResults";
+// Reserve most of chrome.storage.local quota for other extension state.
+const MAX_PENDING_RESULT_BYTES = 2 * 1024 * 1024;
+const MAX_PENDING_RESULTS_BYTES = 6 * 1024 * 1024;
+function getUtf8ByteLength(value) {
+  return new TextEncoder().encode(String(value)).byteLength;
+}
 const ACTIVE_TASK_STORAGE_KEY = "srtActiveGeminiTask";
 let lastRequestingAppTabId = null;
 let pendingResultsWriteQueue = Promise.resolve();
@@ -256,10 +262,18 @@ async function savePendingResult(message) {
         error:typeof message.error === "string" ? message.error : null,
         savedAt:Date.now()
       };
+      const entryBytes = getUtf8ByteLength(JSON.stringify(entry));
+      if (entryBytes > MAX_PENDING_RESULT_BYTES) {
+        throw new Error("Pending Gemini result exceeds the 2 MiB per-result safety limit.");
+      }
       if (index >= 0) pending[index] = entry;
       else pending.push(entry);
-      // Never discard an unacknowledged result to enforce an arbitrary count limit.
-      // Chrome storage quota errors are reported; the caller can still attempt live delivery.
+      // Keep every unacknowledged result. Refuse the new write rather than
+      // silently evicting an older result when the bounded storage budget is full.
+      const pendingBytes = getUtf8ByteLength(JSON.stringify(pending));
+      if (pendingBytes > MAX_PENDING_RESULTS_BYTES) {
+        throw new Error("Pending Gemini results exceed the 6 MiB storage budget; live delivery will be attempted.");
+      }
       await chrome.storage.local.set({[PENDING_RESULTS_KEY]:pending});
     });
     return true;
