@@ -1007,7 +1007,7 @@ function applySnapshot(data){
   // Backup yang rusak dapat memuat ID sama di beberapa tugas. Jadwalkan
   // setiap dialog paling banyak sekali; current mendapat prioritas.
   const scheduledIds=new Set();
-  const restoreTask=task=>{
+  const restoreTask=(task,preserveTaskId=false)=>{
    if(!task||!Number.isSafeInteger(task.b)||!Number.isSafeInteger(task.s))return null;
    const source=globalBatches[task.b]?.subs[task.s];
    if(!source||!Array.isArray(task.items))return null;
@@ -1022,12 +1022,13 @@ function applySnapshot(data){
    if(!items.length)return null;
    const restored={b:task.b,s:task.s,items,depth:Number.isInteger(task.depth)&&task.depth>=0?Math.min(task.depth,32):0};
     // Preserve the active task identity so pending results match after refresh.
-    if(typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId))restored.taskId=task.taskId;
+    if(preserveTaskId&&typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId))restored.taskId=task.taskId;
    if(Number.isInteger(task.attempts)&&task.attempts>=0&&task.attempts<=3)restored.attempts=task.attempts;
    return restored;
   };
-  const restoredCurrent=restoreTask(data.adaptiveQueue?.current);
-  const restoredTasks=Array.isArray(data.adaptiveQueue?.tasks)?data.adaptiveQueue.tasks.map(restoreTask).filter(Boolean):[];
+  const restoredCurrent=restoreTask(data.adaptiveQueue?.current,true);
+  // Queued tasks must receive a fresh identity only when dispatched.
+  const restoredTasks=Array.isArray(data.adaptiveQueue?.tasks)?data.adaptiveQueue.tasks.map(task=>restoreTask(task,false)).filter(Boolean):[];
   adaptiveQueue={
    tasks:restoredTasks,
    current:restoredCurrent,
