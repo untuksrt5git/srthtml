@@ -582,13 +582,20 @@ function handleAutoGeminiMessage(event){
  }
 }
 
-function acknowledgeAutoGeminiResult(taskId){
- window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId},"*");
+function acknowledgeAutoGeminiResult(taskId,resultId){
+ window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId,resultId:resultId||null},"*");
 }
 
-function rememberProcessedAutoGeminiTask(taskId){
+function hasProcessedAutoGeminiResult(taskId,resultId){
+ return autoGeminiProcessedTaskIds.some(item=>{
+  if(typeof item==="string")return item===taskId; // legacy receipt format
+  return item&&item.taskId===taskId&&(item.resultId||null)===(resultId||null);
+ });
+}
+
+function rememberProcessedAutoGeminiTask(taskId,resultId){
  if(!taskId)return false;
- if(!autoGeminiProcessedTaskIds.includes(taskId))autoGeminiProcessedTaskIds.push(taskId);
+ if(!hasProcessedAutoGeminiResult(taskId,resultId))autoGeminiProcessedTaskIds.push({taskId,resultId:resultId||null});
  autoGeminiProcessedTaskIds=autoGeminiProcessedTaskIds.slice(-100);
  localStorage.setItem(AUTO_PROCESSED_TASKS_KEY,JSON.stringify(autoGeminiProcessedTaskIds));
  return true;
@@ -596,6 +603,7 @@ function rememberProcessedAutoGeminiTask(taskId){
 
 function handleAutoGeminiResult(d){
  if(!d.taskId)return;
+ const resultId=typeof d.resultId==="string"&&d.resultId?d.resultId:null;
  if(!autoGeminiInFlight||d.taskId!==autoGeminiActiveTaskId){
   // ACK a replay only when this page previously persisted that exact task as processed.
   if(hasProcessedAutoGeminiResult(d.taskId,resultId))acknowledgeAutoGeminiResult(d.taskId,resultId);
