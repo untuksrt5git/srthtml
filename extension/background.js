@@ -2,6 +2,28 @@ const APP_URL_MATCH = "https://untuksrt5git.github.io/srthtml/*";
 const REQUEST_TAB_STORAGE_KEY = "srtLastRequestingAppTabId";
 const PENDING_RESULTS_KEY = "srtPendingGeminiResults";
 let lastRequestingAppTabId = null;
+let pendingResultsWriteQueue = Promise.resolve();
+const pendingResultDeliveries = new Map();
+
+function withPendingResultsWriteLock(work) {
+  const operation = pendingResultsWriteQueue.then(work, work);
+  pendingResultsWriteQueue = operation.catch(() => {});
+  return operation;
+}
+
+function deliverPendingEntry(tabId, item) {
+  if (!Number.isInteger(tabId) || !item?.taskId) return Promise.resolve(false);
+  const key = tabId + ":" + item.taskId;
+  const active = pendingResultDeliveries.get(key);
+  if (active) return active;
+  const operation = deliverToAppTab(tabId, {
+    type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error
+  }).finally(() => {
+    if (pendingResultDeliveries.get(key) === operation) pendingResultDeliveries.delete(key);
+  });
+  pendingResultDeliveries.set(key, operation);
+  return operation;
+}
 
 async function rememberRequestingAppTab(tabId) {
   if (!Number.isInteger(tabId)) return;
@@ -129,20 +151,22 @@ async function forwardToRequestingApp(message, appMessage) {
 async function savePendingResult(message) {
   if (!message?.taskId) return;
   try {
-    const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
-    const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
-    const index = pending.findIndex(item => item.taskId === message.taskId);
-    const entry = {
-      taskId:message.taskId,
-      returnTabId:Number.isInteger(message.returnTabId) ? message.returnTabId : null,
-      result:typeof message.result === "string" ? message.result : null,
-      error:typeof message.error === "string" ? message.error : null,
-      savedAt:Date.now()
-    };
-    if (index >= 0) pending[index] = entry;
-    else pending.push(entry);
-    // Bound storage growth; never evict the newest result.
-    await chrome.storage.local.set({[PENDING_RESULTS_KEY]:pending.slice(-50)});
+    await withPendingResultsWriteLock(async () => {
+      const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+      const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+      const index = pending.findIndex(item => item.taskId === message.taskId);
+      const entry = {
+        taskId:message.taskId,
+        returnTabId:Number.isInteger(message.returnTabId) ? message.returnTabId : null,
+        result:typeof message.result === "string" ? message.result : null,
+        error:typeof message.error === "string" ? message.error : null,
+        savedAt:Date.now()
+      };
+      if (index >= 0) pending[index] = entry;
+      else pending.push(entry);
+      // Serialize read-modify-write with ACK so an older snapshot cannot restore an acknowledged result.
+      await chrome.storage.local.set({[PENDING_RESULTS_KEY]:pending.slice(-50)});
+    });
   } catch (error) {
     console.warn("Could not persist pending Gemini result", error);
   }
@@ -157,8 +181,7 @@ async function deliverPendingResults(tabId) {
     for (const item of pending) {
       // Do not expose another app tab's result to this page instance.
       if (Number.isInteger(item.returnTabId) && item.returnTabId !== tabId) continue;
-      const payload = {type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error};
-      await deliverToAppTab(tabId,payload);
+      await deliverPendingEntry(tabId,item);
     }
   } catch (error) {
     console.warn("Could not replay pending Gemini results", error);
@@ -182,9 +205,7 @@ async function deliverPendingResultForTask(tabId, taskId) {
         // Old tab ID is gone; matching stable taskId may be claimed by resumed app.
       }
     }
-    await deliverToAppTab(tabId, {
-      type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error
-    });
+    await deliverPendingEntry(tabId,item);
     return true;
   } catch (error) {
     console.warn("Could not replay matching Gemini result", error);
@@ -194,16 +215,16 @@ async function deliverPendingResultForTask(tabId, taskId) {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (message?.type !== "SRT_APP_RESULT_ACK" || !message.taskId) return;
-  void (async () => {
-    try {
-      const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
-      const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
-      const remaining = pending.filter(item => item.taskId !== message.taskId);
-      if (remaining.length !== pending.length) await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
-    } catch (error) {
-      console.warn("Could not acknowledge processed Gemini result", error);
+  void withPendingResultsWriteLock(async () => {
+    const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+    const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+    const remaining = pending.filter(item => item.taskId !== message.taskId);
+    if (remaining.length !== pending.length) {
+      await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
     }
-  })();
+  }).catch(error => {
+    console.warn("Could not acknowledge processed Gemini result", error);
+  });
 });
 
 chrome.runtime.onMessage.addListener((message, sender) => {
