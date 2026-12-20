@@ -24,11 +24,14 @@
   const MAX_GEMINI_RESULT_BYTES = 2 * 1024 * 1024;
   const getUtf8ByteLength = value => new TextEncoder().encode(String(value)).byteLength;
   const status = (message,returnTabId) => {
+    const taskId = runtimeState.activeTaskId;
     chrome.runtime.sendMessage({
-      type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:runtimeState.activeTaskId
-    },() => {
+      type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId
+    },response => {
       if (chrome.runtime.lastError) {
-        console.warn("Could not deliver Gemini progress status",chrome.runtime.lastError.message);
+        console.warn("Could not deliver Gemini progress status",taskId,chrome.runtime.lastError.message);
+      } else if (!response || response.ok !== true || response.taskId !== taskId) {
+        console.warn("Gemini progress was not confirmed by the app bridge",taskId,response || null);
       }
     });
   };
