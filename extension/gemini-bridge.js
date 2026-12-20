@@ -25,7 +25,7 @@
     const selectorGroups = [
       ['rich-textarea [contenteditable="true"]'],
       ['[contenteditable="true"][role="textbox"]'],
-      ['textarea', 'input:not([type="search"]):not([type="hidden"])']
+      ['textarea']
     ];
 
     for (const selectors of selectorGroups) {
