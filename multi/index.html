@@ -548,10 +548,7 @@ function handleAutoGeminiMessage(event){
 function handleAutoGeminiResult(d){
  if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
  let processingFailed=false;
- try {// Queue ACK after this synchronous handler has processed and autosaved the result.
-  Promise.resolve().then(()=>{
-   window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId:d.taskId},"*");
-  });
+ try {
   clearAutoGeminiTimers();
   autoGeminiInFlight=false;
   autoGeminiActiveTaskId=null;
