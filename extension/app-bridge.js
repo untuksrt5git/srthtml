@@ -1,12 +1,9 @@
 
 (() => {
-  const previous = window.__SRT_APP_BRIDGE_STATE__;
-  if (previous) {
-    try { window.removeEventListener("message", previous.pageListener); } catch (_) {}
-    try { chrome.runtime.onMessage.removeListener(previous.runtimeListener); } catch (_) {}
-  }
+  if (window.__SRT_APP_BRIDGE_READY__) return;
+  window.__SRT_APP_BRIDGE_READY__ = true;
   const APP_ORIGIN = "https://untuksrt5git.github.io";
-  const pageListener = (event) => {
+  window.addEventListener("message", (event) => {
     if (event.source !== window || event.origin !== APP_ORIGIN) return;
     const data = event.data;
     if (!data || data.source !== "srt-batch-app" || data.type !== "SRT_GEMINI_SEND") return;
@@ -22,19 +19,13 @@
         window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_ACK",taskId,ok:true}, APP_ORIGIN);
       }
     });
-  };
-  window.addEventListener("message", pageListener);
-  const runtimeListener = (message, sender, sendResponse) => {
+  });
+  chrome.runtime.onMessage.addListener((message) => {
     if (!message) return;
     if (message.type === "SRT_AUTOMATION_RESULT") {
       window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_RESULT",taskId:message.taskId,result:message.result,error:message.error}, APP_ORIGIN);
-      if (sendResponse) sendResponse({ok:true,received:true});
     } else if (message.type === "SRT_AUTOMATION_STATUS") {
-      window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_STATUS",taskId:message.taskId,message:message.message}, APP_ORIGIN);
-      if (sendResponse) sendResponse({ok:true,received:true});
+      window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_STATUS",message:message.message}, APP_ORIGIN);
     }
-  };
-  chrome.runtime.onMessage.addListener(runtimeListener);
-  window.__SRT_APP_BRIDGE_STATE__ = {pageListener,runtimeListener};
-  window.__SRT_APP_BRIDGE_READY__ = true;
+  });
 })();
