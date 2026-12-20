@@ -546,36 +546,33 @@ function deleteAutosave(){
 
 function resetProject(){
  if(!confirm("Reset seluruh proyek? Semua hasil terjemahan, antrean, draf, dan autosave akan dihapus dari browser ini. Tindakan ini tidak dapat dibatalkan."))return;
+
+ // Kirim pembatalan untuk task yang benar-benar sedang aktif sebelum halaman dimuat ulang.
+ const taskId=autoGeminiActiveTaskId;
+ autoGeminiMode=false;
+ multiFileAutoMode=false;
  clearTimeout(autosaveTimer);
  clearTimeout(autoDispatchTimer);
  autosaveTimer=null;
  autoDispatchTimer=null;
- autoGeminiMode=false;
- adaptiveQueue={tasks:[],current:null,paused:false,message:""};
- autosaveDisabled=false;
- globalParsedData=[];
- globalBatches=[];
- originalFileName="subtitle";
- translationStorage={};
- try{localStorage.removeItem(AUTOSAVE_KEY);}catch(e){}
- document.getElementById("srtFiles").value="";
- document.getElementById("backupFile").value="";
- document.getElementById("batchSize").value="60";
+ autoGeminiInFlight=false;
+ autoGeminiActiveTaskId=null;
+ adaptiveQueue={tasks:[],current:null,paused:true,message:"Reset proyek."};
 
- document.getElementById("systemPrompt").value=defaultPromptText;
- document.getElementById("batchSelector").innerHTML="";
- document.getElementById("subBatchSelector").innerHTML="";
- document.getElementById("jsonBatchOutput").value="";
- document.getElementById("currentTranslatedInput").value="";
- document.getElementById("outputSection").classList.add("hidden");
- document.getElementById("progressText").textContent="0%";
- document.getElementById("progressBar").style.width="0%";
- document.getElementById("missingSummary").textContent="Belum ada data.";
- document.getElementById("statusPanel").innerHTML="";
- document.getElementById("adaptiveStatus").textContent="Antrean belum dibuat.";
- document.getElementById("extensionStatus").textContent="Status ekstensi: belum diuji. Buka halaman ini melalui GitHub Pages, lalu pasang ekstensi SRT Gemini Auto Bridge di Vivaldi.";
- document.getElementById("jsonCheckStatus").textContent="Pemeriksaan JSON otomatis siap. Tempel hasil terjemahan untuk memeriksa formatnya.";
- showAutosaveStatus("Autosave: dihapus. Siap memulai proyek baru.");
+ try{localStorage.removeItem(AUTOSAVE_KEY);}catch(e){}
+ autosaveDisabled=false;
+
+ if(taskId){
+  window.postMessage({
+   source:"srt-batch-app",
+   type:"SRT_GEMINI_SEND",
+   task:{taskId,cancel:true}
+  },"*");
+ }
+
+ // Muat ulang halaman agar seluruh state UI dan variabel kembali persis ke kondisi awal.
+ // Pesan pembatalan sudah dikirim lebih dahulu; proses stop di Gemini berjalan terpisah.
+ setTimeout(()=>window.location.reload(),600);
 }
 
 function buildBatches(parsed,batchSize,defaultSubSize=0,batchSubSizes=null){
