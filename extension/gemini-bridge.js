@@ -73,6 +73,206 @@
     });
   }
 
+  function hasSignInPromptText() {
+    const bodyText = (document.body?.innerText || "").replace(/\s+/g, " ").trim();
+    return SIGN_IN_PROMPT_PATTERN.test(bodyText);
+  }
+
+  const SIGN_IN_PROMPT_PATTERN = /sign in to keep chatting|sign in to continue chatting|masuk untuk melanjutkan chat|masuk untuk terus mengobrol/i;
+  const NOT_NOW_PATTERN = /^(not now|nanti saja|lain kali|tidak sekarang)$/i;
+
+  function isControlDisabled(element) {
+    if (!element) return true;
+    if (element.disabled || element.getAttribute("aria-disabled") === "true") return true;
+    if (typeof element.matches === "function" && element.matches(":disabled")) return true;
+    const classValue = typeof element.className === "string"
+      ? element.className
+      : (element.getAttribute("class") || "");
+    return /\b(disabled|is-disabled|mat-mdc-button-disabled)\b/i.test(classValue);
+  }
+
+  // Menjelajahi elemen di dalam root, termasuk Shadow DOM yang terbuka.
+  // Pencarian tombol tetap dibatasi pada kontainer dialog yang sudah dikenali.
+  function collectElementsIncludingShadow(root) {
+    const elements = [];
+    const visitedRoots = new Set();
+    const visit = currentRoot => {
+      if (!currentRoot || typeof currentRoot.querySelectorAll !== "function" || visitedRoots.has(currentRoot)) return;
+      visitedRoots.add(currentRoot);
+      for (const element of currentRoot.querySelectorAll("*")) {
+        elements.push(element);
+        if (element.shadowRoot) visit(element.shadowRoot);
+      }
+    };
+    visit(root);
+    return elements;
+  }
+
+  function getTextIncludingShadow(element) {
+    if (!element) return "";
+    const parts = [element.innerText || element.textContent || ""];
+    for (const child of collectElementsIncludingShadow(element)) {
+      if (child.shadowRoot) {
+        parts.push(child.shadowRoot.innerText || child.shadowRoot.textContent || "");
+      }
+    }
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  function getActionLabel(element) {
+    return [
+      element.innerText || "",
+      element.textContent || "",
+      element.getAttribute("aria-label") || "",
+      element.getAttribute("data-tooltip") || "",
+      element.getAttribute("title") || ""
+    ]
+      .map(value => value.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+  }
+
+  function isEnabledAction(element) {
+    return Boolean(element && !isControlDisabled(element));
+  }
+
+  function findNotNowButton(dialogRoot) {
+    if (!dialogRoot || typeof dialogRoot.querySelectorAll !== "function") return null;
+    const candidates = collectElementsIncludingShadow(dialogRoot)
+      .filter(element => element.matches("button, [role='button'], a"));
+    return candidates.find(element =>
+      isActuallyVisible(element) &&
+      isEnabledAction(element) &&
+      getActionLabel(element).some(label => NOT_NOW_PATTERN.test(label))
+    ) || null;
+  }
+
+  function findSignInDialog() {
+    const dialogSelector = "dialog, [role='dialog'], [aria-modal='true'], .modal, .dialog, .signed-out-wall-dialog, sign-in-nudge-dialog";
+    const matchingContainers = collectElementsIncludingShadow(document).filter(element =>
+      element.matches(dialogSelector) &&
+      isActuallyVisible(element) &&
+      SIGN_IN_PROMPT_PATTERN.test(getTextIncludingShadow(element))
+    );
+
+    if (!matchingContainers.length) return null;
+
+    // Utamakan kontainer terkecil yang tetap mencakup teks login dan tombol Not now.
+    // Jika tombolnya tidak ada, kembalikan kontainer dialog terluar yang cocok
+    // agar kegagalan dapat dilaporkan tanpa mencari tombol di luar dialog.
+    const containersWithAction = matchingContainers.filter(container => findNotNowButton(container));
+    const countDescendants = element => collectElementsIncludingShadow(element).length;
+    if (containersWithAction.length) {
+      containersWithAction.sort((a, b) => countDescendants(a) - countDescendants(b));
+      return containersWithAction[0];
+    }
+    matchingContainers.sort((a, b) => countDescendants(b) - countDescendants(a));
+    return matchingContainers[0];
+  }
+
+  function isEditorReady(editor = findEditor()) {
+    if (!editor || !isActuallyVisible(editor)) return false;
+    if (editor.disabled || editor.readOnly || editor.getAttribute("aria-disabled") === "true") return false;
+    if (editor.getAttribute("aria-readonly") === "true") return false;
+    if (editor.hasAttribute("contenteditable") && editor.getAttribute("contenteditable") === "false") return false;
+    return true;
+  }
+
+  function isGuestChatBlocked() {
+    // Dialog yang terdeteksi secara eksplisit adalah penghalang yang pasti.
+    if (findSignInDialog()) return true;
+
+    const editor = findEditor();
+    // Teks ajakan login yang menetap di halaman bukan bukti blokir
+    // apabila editor masih terlihat dan siap menerima pesan.
+    if (!editor || !isActuallyVisible(editor) || isEditorReady(editor)) return false;
+    if (!hasSignInPromptText()) return false;
+
+    // Tanpa dialog, anggap terblokir hanya jika editor yang terlihat
+    // secara eksplisit dinonaktifkan/tidak dapat diedit.
+    return Boolean(
+      editor.disabled ||
+      editor.readOnly ||
+      editor.getAttribute("aria-disabled") === "true" ||
+      editor.getAttribute("aria-readonly") === "true" ||
+      (editor.hasAttribute("contenteditable") && editor.getAttribute("contenteditable") === "false")
+    );
+  }
+
+  async function dismissSignInPromptIfPossible(taskState, checkNonDialogBlock = true) {
+    const dialog = findSignInDialog();
+
+    // Hanya dialog teridentifikasi yang boleh memicu pencarian/klik Not now.
+    // Teks ajakan login di header/banner tidak otomatis dianggap sebagai dialog.
+    if (!dialog) {
+      if (checkNonDialogBlock && isGuestChatBlocked()) {
+        return {
+          detected:true,
+          dismissed:false,
+          reason:"Editor pesan terlihat tetapi dinonaktifkan bersamaan dengan teks pembatasan sesi tamu. Tidak ada tombol di luar dialog yang diklik."
+        };
+      }
+      return {detected:false,dismissed:false,reason:""};
+    }
+
+    if (taskState.notNowClicked) {
+      return {
+        detected:true,
+        dismissed:false,
+        reason:"Tombol Not now sudah pernah diklik untuk tugas ini, tetapi dialog permintaan login masih terlihat."
+      };
+    }
+
+    const button = findNotNowButton(dialog);
+    if (!button) {
+      return {
+        detected:true,
+        dismissed:false,
+        reason:"Dialog permintaan login ditemukan, tetapi tombol Not now yang terlihat dan aktif tidak ditemukan di dalam dialog."
+      };
+    }
+
+    // Tandai sebelum klik agar satu tugas tidak pernah mengulang klik pada tombol ini.
+    taskState.notNowClicked = true;
+    try {
+      button.click();
+    } catch (error) {
+      return {
+        detected:true,
+        dismissed:false,
+        reason:"Klik Not now gagal dijalankan: " + (error?.message || String(error))
+      };
+    }
+
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      await sleep(250);
+      const currentDialog = findSignInDialog();
+      if (!currentDialog && isEditorReady()) {
+        return {detected:true,dismissed:true,reason:""};
+      }
+    }
+
+    if (findSignInDialog()) {
+      return {
+        detected:true,
+        dismissed:false,
+        reason:"Dialog permintaan login tetap terlihat setelah tombol Not now diklik satu kali."
+      };
+    }
+    return {
+      detected:true,
+      dismissed:false,
+      reason:"Dialog sudah tidak terlihat, tetapi editor pesan Gemini belum siap menerima input."
+    };
+  }
+
+  async function ensureGuestAccess(taskState, checkNonDialogBlock = true) {
+    const result = await dismissSignInPromptIfPossible(taskState,checkNonDialogBlock);
+    if (result.detected && !result.dismissed) {
+      throw new Error("[guest_access_blocked] " + result.reason + " Proses dihentikan tanpa mencoba login atau menekan tombol lain.");
+    }
+  }
+
   function extractCompleteJsonArray(text) {
     if (typeof text !== "string" || !text) return null;
     for (let start = 0; start < text.length; start++) {
@@ -111,13 +311,17 @@
     return extractCompleteJsonArray(text) || text;
   }
 
-  async function waitForAnswer(previous, timeoutMs=240000) {
+  async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}) {
     const start = Date.now();
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
-      const text = readLastAnswer();
       const generating = isGenerating();
+      // Selama Gemini sedang menghasilkan jawaban, editor dapat berubah status.
+      // Dialog login tetap ditangani, tetapi status editor non-dialog tidak dipakai
+      // untuk menyimpulkan sesi tamu terblokir di tengah generasi.
+      await ensureGuestAccess(taskState,!generating);
+      const text = readLastAnswer();
 
       if (text && text !== previous) {
         if (text === last) stable++; else stable = 0;
@@ -161,10 +365,17 @@
     busy = true;
     activeTaskId = taskId;
     try {
-      status("Menyiapkan prompt dan JSON…",task.returnTabId);
+      const signInState = {notNowClicked:false};
+      status("Memeriksa akses tamu dan menyiapkan prompt…",task.returnTabId);
+      await ensureGuestAccess(signInState);
       const previous = readLastAnswer();
       const editor = findEditor();
-      if (!editor) throw new Error("Kolom pesan Gemini tidak ditemukan. Pastikan halaman Gemini selesai dimuat.");
+      if (!isEditorReady(editor)) {
+        if (isGuestChatBlocked()) {
+          throw new Error("[guest_access_blocked] Sesi tamu tampaknya dibatasi: editor pesan tidak dapat digunakan. Proses dihentikan tanpa mencoba login.");
+        }
+        throw new Error("Editor pesan Gemini belum terlihat atau belum siap menerima input.");
+      }
       const prompt = task.prompt + "\n\nDATA JSON (" + task.items.length + " dialog):\n" + JSON.stringify(task.items,null,2);
       editor.focus();
       if (editor.tagName === "TEXTAREA") {
@@ -180,7 +391,7 @@
       if (!send) throw new Error("Tombol Kirim Gemini tidak ditemukan. Periksa kolom pesan.");
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
-      const rawResult = await waitForAnswer(previous);
+      const rawResult = await waitForAnswer(previous,240000,signInState);
       const result = normalizeAnswerText(rawResult);
       sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
     } catch (error) {
