@@ -14,6 +14,10 @@
       completedTaskIds:new Set(),
       pendingFinishedByTask:new Map()
     });
+  // Older bridge injections may have created runtimeState before this field existed.
+  if (!(runtimeState.pendingFinishedByTask instanceof Map)) {
+    runtimeState.pendingFinishedByTask = new Map();
+  }
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const MAX_GEMINI_RESULT_BYTES = 2 * 1024 * 1024;
   const getUtf8ByteLength = value => new TextEncoder().encode(String(value)).byteLength;
