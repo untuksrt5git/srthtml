@@ -11,6 +11,8 @@ const ACTIVE_TASK_STORAGE_KEY = "srtActiveGeminiTask";
 let lastRequestingAppTabId = null;
 let pendingResultsWriteQueue = Promise.resolve();
 const pendingResultDeliveries = new Map();
+const pendingResultDeliveryQueues = new Map();
+const pendingResultAckWaiters = new Map();
 const activeGeminiTasks = new Map();
 // First terminal event wins for the lifetime of this service-worker instance.
 const committedTerminalTaskIds = new Set();
@@ -362,19 +364,71 @@ async function commitTerminalResult(message) {
   });
 }
 
-async function deliverPendingResults(tabId) {
+function pendingResultDeliveryKey(tabId,item) {
+  return tabId + ":" + item.taskId + ":" + (item.resultId || "legacy");
+}
+
+function createPendingResultAckWaiter(tabId,item,timeoutMs=30000) {
+  const key = pendingResultDeliveryKey(tabId,item);
+  const existing = pendingResultAckWaiters.get(key);
+  if (existing) return existing;
+  let resolve;
+  const promise = new Promise(done => { resolve = done; });
+  const waiter = {
+    promise,
+    finish(value) {
+      if (pendingResultAckWaiters.get(key) !== waiter) return;
+      pendingResultAckWaiters.delete(key);
+      clearTimeout(waiter.timer);
+      resolve(value);
+    },
+    timer:setTimeout(() => {
+      waiter.finish(false);
+    },timeoutMs)
+  };
+  pendingResultAckWaiters.set(key,waiter);
+  return waiter;
+}
+
+async function deliverPendingResultsNow(tabId) {
   if (!Number.isInteger(tabId)) return;
   try {
     const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
-    // Keep results until the page confirms processing and autosave.
+    // Deliver one result at a time. Transport receipt is not durable app ACK:
+    // do not advance until the exact resultId has been persisted and ACKed.
     for (const item of pending) {
-      // Do not expose another app tab's result to this page instance.
       if (Number.isInteger(item.returnTabId) && item.returnTabId !== tabId) continue;
-      await deliverPendingEntry(tabId,item);
+      if (!Number.isInteger(item.returnTabId)) continue;
+      const waiter = createPendingResultAckWaiter(tabId,item);
+      const delivered = await deliverPendingEntry(tabId,item);
+      if (!delivered) {
+        waiter.finish(false);
+        break;
+      }
+      const acknowledged = await waiter.promise;
+      if (!acknowledged) {
+        console.warn("Pending Gemini delivery paused until app ACK",item.taskId,item.resultId || "legacy");
+        break;
+      }
     }
   } catch (error) {
     console.warn("Could not replay pending Gemini results", error);
+  }
+}
+
+async function deliverPendingResults(tabId) {
+  if (!Number.isInteger(tabId)) return;
+  const previous = pendingResultDeliveryQueues.get(tabId) || Promise.resolve();
+  const operation = previous.then(
+    () => deliverPendingResultsNow(tabId),
+    () => deliverPendingResultsNow(tabId)
+  );
+  pendingResultDeliveryQueues.set(tabId,operation);
+  try {
+    await operation;
+  } finally {
+    if (pendingResultDeliveryQueues.get(tabId) === operation) pendingResultDeliveryQueues.delete(tabId);
   }
 }
 
@@ -432,6 +486,8 @@ chrome.runtime.onMessage.addListener((message, sender) => {
         message.resultId && active.resultId === message.resultId) {
       await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
     }
+    const waiter = pendingResultAckWaiters.get(pendingResultDeliveryKey(sender.tab.id,{taskId:message.taskId,resultId:message.resultId}));
+    if (waiter) waiter.finish(true);
   }).catch(error => {
     console.warn("Could not acknowledge processed Gemini result", error);
   });
