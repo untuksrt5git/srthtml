@@ -11,7 +11,7 @@
     const data = event.data;
     if (!data || data.source !== "srt-batch-app") return;
     if (data.type === "SRT_AUTO_RESULT_ACK" && data.taskId) {
-      chrome.runtime.sendMessage({type:"SRT_APP_RESULT_ACK",taskId:data.taskId});
+      chrome.runtime.sendMessage({type:"SRT_APP_RESULT_ACK",taskId:data.taskId,resultId:data.resultId || null});
       return;
     }
     if (data.type !== "SRT_GEMINI_SEND") return;
@@ -32,7 +32,7 @@
   const runtimeListener = (message, sender, sendResponse) => {
     if (!message) return;
     if (message.type === "SRT_AUTOMATION_RESULT") {
-      window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_RESULT",taskId:message.taskId,result:message.result,error:message.error}, APP_ORIGIN);
+      window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_RESULT",taskId:message.taskId,resultId:message.resultId || null,result:message.result,error:message.error}, APP_ORIGIN);
       if (sendResponse) sendResponse({ok:true,received:true});
     } else if (message.type === "SRT_AUTOMATION_STATUS") {
       window.postMessage({source:"srt-gemini-extension",type:"SRT_AUTO_STATUS",taskId:message.taskId,message:message.message}, APP_ORIGIN);

@@ -11,12 +11,36 @@
     (window.__SRT_GEMINI_BRIDGE_RUNTIME__ = {
       busy:false,
       activeTaskId:null,
-      completedTaskIds:new Set()
+      completedTaskIds:new Set(),
+      pendingFinishedByTask:new Map()
     });
+  // Older bridge injections may have created runtimeState before this field existed.
+  if (!(runtimeState.pendingFinishedByTask instanceof Map)) {
+    runtimeState.pendingFinishedByTask = new Map();
+  }
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const status = (message,returnTabId) => chrome.runtime.sendMessage({
-    type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:runtimeState.activeTaskId
-  });
+  runtimeState.bridgeVersion = "1.2.7";
+  console.info("[SRT Gemini Bridge] version",runtimeState.bridgeVersion);
+  const MAX_GEMINI_RESULT_BYTES = 2 * 1024 * 1024;
+  const getUtf8ByteLength = value => new TextEncoder().encode(String(value)).byteLength;
+  const status = (message,returnTabId) => {
+    const taskId = runtimeState.activeTaskId;
+    chrome.runtime.sendMessage({
+      type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId
+    },response => {
+      if (chrome.runtime.lastError) {
+        console.warn("Could not deliver Gemini progress status",taskId,chrome.runtime.lastError.message);
+      } else if (!response || response.ok !== true || response.taskId !== taskId) {
+        console.warn("Gemini progress was not confirmed by the app bridge",taskId,response || null);
+      }
+    });
+  };
+
+  function querySelectorAllIncludingShadow(root, selector) {
+    return collectElementsIncludingShadow(root).filter(element =>
+      typeof element.matches === "function" && element.matches(selector)
+    );
+  }
 
   function findEditor() {
     // Prioritaskan editor composer Gemini, lalu textbox contenteditable,
@@ -31,7 +55,7 @@
     for (const selectors of selectorGroups) {
       const candidates = [];
       for (const selector of selectors) {
-        for (const element of document.querySelectorAll(selector)) {
+        for (const element of querySelectorAllIncludingShadow(document,selector)) {
           if (candidates.includes(element)) continue;
           if (!isActuallyVisible(element)) continue;
           if (element.disabled || element.readOnly) continue;
@@ -66,7 +90,7 @@
     }
 
     for (const scope of scopes) {
-      const candidates = [...scope.querySelectorAll("button")].filter(button => {
+      const candidates = [...querySelectorAllIncludingShadow(scope,"button")].filter(button => {
         if (!isActuallyVisible(button) || !isEnabledAction(button)) return false;
         const labels = [
           button.getAttribute("aria-label") || "",
@@ -96,7 +120,7 @@
       "structured-content"
     ];
     for (const selector of selectorPriority) {
-      const nodes = [...document.querySelectorAll(selector)];
+      const nodes = [...querySelectorAllIncludingShadow(document,selector)];
       // querySelectorAll sudah mengikuti urutan dokumen; pilih respons terakhir
       // yang terlihat dan memiliki teks, tanpa comparator ancestor/descendant.
       for (let i = nodes.length - 1; i >= 0; i--) {
@@ -117,7 +141,7 @@
   }
 
   function isGenerating() {
-    return [...document.querySelectorAll("button")].some(button => {
+    return [...querySelectorAllIncludingShadow(document,"button")].some(button => {
       if (!isActuallyVisible(button)) return false;
       const label = [
         button.getAttribute("aria-label") || "",
@@ -277,6 +301,27 @@
     return true;
   }
 
+  async function waitForReadyEditor(timeoutMs = 20000) {
+    const deadline = Date.now() + timeoutMs;
+    let lastState = "Editor composer belum muncul.";
+    while (Date.now() < deadline) {
+      const editor = findEditor();
+      if (isEditorReady(editor)) return editor;
+      if (isGuestChatBlocked()) {
+        throw new Error("[guest_access_blocked] Sesi tamu tampaknya dibatasi: editor pesan terlihat tetapi tidak dapat digunakan. Proses dihentikan tanpa mencoba login.");
+      }
+      const visibleCandidates = getVisibleComposerCandidates();
+      if (visibleCandidates.length > 1) {
+        lastState = "Beberapa kandidat editor terlihat; composer aktif belum dapat dipastikan.";
+      } else if (visibleCandidates.length === 1 && isComposerExplicitlyDisabled(visibleCandidates[0])) {
+        lastState = "Composer terlihat tetapi masih dinonaktifkan.";
+      } else {
+        lastState = "Editor composer belum muncul atau belum terlihat.";
+      }
+      await sleep(250);
+    }
+    throw new Error(lastState + " Menunggu composer Gemini siap selama " + Math.round(timeoutMs / 1000) + " detik, lalu berhenti tanpa mengisi atau mengirim prompt.");
+  }
   function getVisibleComposerCandidates() {
     const selectors = [
       'rich-textarea [contenteditable="true"]',
@@ -285,7 +330,7 @@
     ];
     const candidates = [];
     for (const selector of selectors) {
-      for (const element of document.querySelectorAll(selector)) {
+      for (const element of querySelectorAllIncludingShadow(document,selector)) {
         if (!candidates.includes(element) && isActuallyVisible(element)) {
           candidates.push(element);
         }
@@ -449,7 +494,16 @@
 
   // Treat a policy refusal as a terminal answer, not a partial batch to split.
   function isGeminiPolicyRefusal(text) {
-    return /(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(String(text || ""));
+    const value = String(text || "").replace(/\\s+/g," ").trim();
+    if (!value || extractCompleteJsonArray(value)) return false;
+
+    // Gemini dapat memakai redaksi penolakan yang berbeda. Deteksi hanya
+    // pernyataan ketidakmampuan/penolakan yang berdekatan dengan konteks
+    // kebijakan atau konten dewasa; jangan menganggap teks kebijakan biasa
+    // sebagai refusal, dan jangan memblokir array JSON terstruktur.
+    const refusal = /(?:saya (?:tidak bisa|tidak dapat|nggak bisa|tak bisa)|maaf[, ]+(?:saya )?(?:tidak bisa|tidak dapat)|tidak dapat membantu|tidak bisa membantu|i(?:'m| am) (?:sorry[, ]+)?(?:unable|not able|cannot|can't)|i cannot help|i can't help|i cannot comply|i can't comply|i’m unable)/i;
+    const policyContext = /(?:konten|materi|permintaan|teks|adegan|seksual|dewasa|eksplisit|pornografi|ketelanjangan|kebijakan|pedoman|aturan|sexual(?:ly)? explicit|adult content|nudity|pornograph(?:ic|y)|policy|safety guidelines|content guidelines)/i;
+    return refusal.test(value) && policyContext.test(value);
   }
 
   function normalizeAnswerText(text) {
@@ -517,24 +571,63 @@
     throw new Error("Waktu tunggu jawaban Gemini habis. Tidak ditemukan jawaban JSON lengkap yang stabil; kemungkinan respons masih parsial atau terpotong. Periksa tab Gemini. Tidak ada hasil parsial yang diteruskan.");
   }
 
-  function sendFinished(payload, taskId, recordCompleted=true) {
-    if (taskId && recordCompleted) {
-      runtimeState.completedTaskIds.add(taskId);
-      if (runtimeState.completedTaskIds.size > 30) runtimeState.completedTaskIds.delete(runtimeState.completedTaskIds.values().next().value);
+  async function sendFinished(payload, taskId, recordCompleted=true) {
+    let safePayload = {...(payload || {}),resultId:payload?.resultId || (typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : "result-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2))};
+    if (typeof payload?.result === "string" &&
+        getUtf8ByteLength(payload.result) > MAX_GEMINI_RESULT_BYTES) {
+      safePayload = {
+        error:"[result_too_large] Hasil Gemini melebihi batas aman 2 MiB dan tidak diteruskan ke penyimpanan. Kurangi jumlah dialog per Sub-Batch, lalu jalankan ulang tugas setelah memeriksa percakapan Gemini.",
+        status:"failed",
+        returnTabId:payload.returnTabId,
+        resultId:safePayload.resultId
+      };
     }
-    chrome.runtime.sendMessage({type:"SRT_GEMINI_FINISHED",...payload,taskId:taskId||null});
+    const message = {type:"SRT_GEMINI_FINISHED",...safePayload,taskId:taskId||null};
+    // Retain the exact terminal payload until the runtime confirms that the
+    // background listener received it. A repeated task dispatch can then retry
+    // delivery without submitting the prompt to Gemini a second time.
+    if (taskId) runtimeState.pendingFinishedByTask.set(taskId,{payload:safePayload,recordCompleted});
+    await new Promise((resolve,reject) => {
+      chrome.runtime.sendMessage(message,(response) => {
+        const error = chrome.runtime.lastError;
+        if (error) {
+          reject(new Error("Background tidak menerima hasil Gemini: " + error.message));
+          return;
+        }
+        if (!response || response.ok !== true || response.persisted !== true) {
+          reject(new Error("Background belum mengonfirmasi penyimpanan durable hasil Gemini. Payload terminal dipertahankan untuk percobaan ulang tanpa mengirim ulang prompt."));
+          return;
+        }
+        resolve();
+      });
+    });
+    if (taskId) {
+      runtimeState.pendingFinishedByTask.delete(taskId);
+      if (recordCompleted) {
+        runtimeState.completedTaskIds.add(taskId);
+        if (runtimeState.completedTaskIds.size > 30) {
+          runtimeState.completedTaskIds.delete(runtimeState.completedTaskIds.values().next().value);
+        }
+      }
+    }
+    return true;
   }
 
   async function run(task) {
     const taskId = task?.taskId || null;
     if (taskId && runtimeState.completedTaskIds.has(taskId)) return;
+    if (taskId && runtimeState.pendingFinishedByTask.has(taskId)) {
+      const pending = runtimeState.pendingFinishedByTask.get(taskId);
+      await sendFinished(pending.payload,taskId,pending.recordCompleted);
+      return;
+    }
     if (runtimeState.busy) {
       // Pengiriman ulang taskId yang sama biasanya terjadi ketika ACK pertama
       // terlambat. Jangan kirim hasil [busy] untuk task aktif yang sama karena
       // itu dapat menggagalkan antrean sebelum respons aslinya tiba.
       if (taskId && taskId === runtimeState.activeTaskId) return;
       // Tugas berbeda ditolak tanpa mengganggu tugas yang sedang berjalan.
-      sendFinished({
+      await sendFinished({
         error:"[busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
         status:"failed",
         returnTabId:task?.returnTabId
@@ -542,7 +635,7 @@
       return;
     }
     if (!task || !Array.isArray(task.items) || !task.items.length) {
-      sendFinished({error:"[failed] Data tugas kosong atau tidak valid.",status:"failed",returnTabId:task?.returnTabId},taskId);
+      await sendFinished({error:"[failed] Data tugas kosong atau tidak valid.",status:"failed",returnTabId:task?.returnTabId},taskId);
       return;
     }
 
@@ -560,12 +653,12 @@
         throw new Error("[conversation_busy] Gemini masih menghasilkan respons sebelum tugas baru dimulai. Pengiriman dibatalkan agar respons lama tidak dianggap sebagai hasil tugas ini.");
       }
       const previous = readLastAnswer();
-      const editor = findEditor();
-      if (!isEditorReady(editor)) {
-        if (isGuestChatBlocked()) {
-          throw new Error("[guest_access_blocked] Sesi tamu tampaknya dibatasi: editor pesan tidak dapat digunakan. Proses dihentikan tanpa mencoba login.");
-        }
-        throw new Error("Editor pesan Gemini belum terlihat atau belum siap menerima input.");
+      // Gemini memuat composer secara asinkron pada navigasi SPA. Tunggu sampai
+      // satu editor yang terlihat dan dapat diedit benar-benar tersedia; jangan
+      // langsung menggagalkan tugas pada pemeriksaan DOM pertama.
+      const editor = await waitForReadyEditor(20000);
+      if (location.href !== conversationUrl) {
+        throw new Error("[conversation_changed] URL percakapan berubah ketika menunggu editor Gemini. Pengiriman dibatalkan.");
       }
       const prompt = task.prompt + "\n\nDATA JSON (" + task.items.length + " dialog):\n" + JSON.stringify(task.items,null,2);
       const inserted = writeEditorText(editor,prompt);
@@ -599,7 +692,7 @@
       status("Pengiriman diterima. Menunggu jawaban Gemini…",task.returnTabId);
       const rawResult = await waitForAnswer(previous,240000,signInState,conversationUrl);
       if (isGeminiPolicyRefusal(rawResult)) {
-        sendFinished({
+        await sendFinished({
           error:"[gemini_refusal] Gemini menolak memproses prompt karena terdeteksi konten seksual eksplisit. Antrean dijeda; prompt tidak dipecah atau dikirim ulang otomatis.",
           status:"blocked",
           returnTabId:task.returnTabId
@@ -607,7 +700,7 @@
         return;
       }
       const result = normalizeAnswerText(rawResult);
-      sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
+      await sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
     } catch (error) {
       const message = error.message || String(error);
       const timedOut = /waktu tunggu jawaban Gemini habis/i.test(message);
@@ -615,7 +708,12 @@
         ? "[timed_out] " + message + " Tidak ada pengiriman ulang otomatis; periksa tab Gemini sebelum memutuskan pemulihan."
         : "[failed] " + message;
       status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
-      sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
+      // If terminal-result delivery itself failed, preserve that original
+      // payload for a later retry; do not replace a successful translation
+      // with a synthetic transport failure for the same taskId.
+      if (!taskId || !runtimeState.pendingFinishedByTask.has(taskId)) {
+        await sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
+      }
     } finally {
       // Hanya pemilik lock aktif yang boleh melepasnya. Run lama yang
       // terlambat selesai tidak boleh membuka lock milik tugas yang lebih baru.
