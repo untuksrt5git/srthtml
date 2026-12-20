@@ -34,47 +34,73 @@ async function findGeminiTab() {
 
 async function sendToGeminiTab(tabId, task, returnTabId) {
   const routedTask = {...task, returnTabId};
+  const sendAndConfirm = async () => {
+    const response = await chrome.tabs.sendMessage(tabId, {type:"SRT_GEMINI_RUN",task:routedTask});
+    if (!response || response.ok !== true) {
+      throw new Error("Tab Gemini tidak mengonfirmasi penerimaan tugas oleh gemini-bridge.js.");
+    }
+    return response;
+  };
   try {
-    await chrome.tabs.sendMessage(tabId, {type:"SRT_GEMINI_RUN",task:routedTask});
-    return;
+    return await sendAndConfirm();
   } catch (firstError) {
     if (!chrome.scripting || !chrome.scripting.executeScript) {
-      throw new Error("Skrip penerima Gemini belum aktif dan browser tidak menyediakan API untuk memuatnya otomatis. Tutup tab Gemini, buka ulang, lalu coba lagi. Detail: " + (firstError.message || String(firstError)));
+      throw new Error("Bridge Gemini belum mengonfirmasi penerimaan tugas dan browser tidak menyediakan API untuk memuatnya otomatis. Muat ulang tab Gemini dan extension, lalu coba lagi. Detail: " + (firstError.message || String(firstError)));
     }
     try {
       await chrome.scripting.executeScript({target:{tabId},files:["gemini-bridge.js"]});
-      await chrome.tabs.sendMessage(tabId, {type:"SRT_GEMINI_RUN",task:routedTask});
+      return await sendAndConfirm();
     } catch (retryError) {
-      throw new Error("Skrip Gemini tidak dapat dimuat atau tidak merespons. Pastikan tab Gemini sudah selesai dimuat dan extension memiliki izin untuk gemini.google.com. Detail: " + (retryError.message || String(retryError)));
+      throw new Error("Bridge Gemini tidak dapat dimuat atau tidak mengonfirmasi penerimaan tugas. Periksa izin extension untuk gemini.google.com dan muat ulang tab Gemini. Detail: " + (retryError.message || String(retryError)));
     }
   }
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "SRT_AUTOMATION_START") return;
-  (async () => {
-    const returnTabId = sender?.tab?.id;
+
+  const returnTabId = sender?.tab?.id;
+  const task = message.task || {};
+  const taskId = task.taskId || null;
+
+  // ACK ini hanya menandakan bahwa extension/background sudah menerima tugas.
+  // Jangan menunggu pencarian tab atau respons Gemini sebelum memberi ACK ke Multi.
+  sendResponse({ok:true,accepted:true,stage:"extension-received",taskId});
+
+  // Pengiriman ke Gemini berjalan setelah ACK. Kegagalan tahap ini dikembalikan
+  // sebagai hasil gagal yang terikat taskId, bukan dibiarkan menjadi timeout ACK.
+  void (async () => {
     await rememberRequestingAppTab(returnTabId);
     const tab = await findGeminiTab();
-    if (!tab || !tab.id) throw new Error("Tab Gemini tidak ditemukan. Buka Gemini dan login terlebih dahulu.");
-    await sendToGeminiTab(tab.id, message.task, returnTabId);
-    sendResponse({ok:true});
-  })().catch(error => sendResponse({error:error.message || String(error)}));
-  return true;
+    if (!tab || !tab.id) {
+      throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
+    }
+    await sendToGeminiTab(tab.id, task, returnTabId);
+  })().catch(error => {
+    const detail = error?.message || String(error);
+    void forwardToRequestingApp(
+      {returnTabId,taskId},
+      {type:"SRT_AUTOMATION_RESULT",taskId,error:"[failed] " + detail}
+    );
+  });
 });
 
 async function deliverToAppTab(tabId, payload) {
-  try {
-    await chrome.tabs.sendMessage(tabId, payload);
+  const sendAndConfirm = async () => {
+    const response = await chrome.tabs.sendMessage(tabId, payload);
+    if (!response || response.ok !== true) {
+      throw new Error("Halaman Multi tidak mengonfirmasi penerimaan status/hasil.");
+    }
     return true;
+  };
+  try {
+    return await sendAndConfirm();
   } catch (firstError) {
-    // After an extension reload, an already-open app tab may no longer have
-    // its content script listener. Re-inject it and retry before dropping data.
+    // Rebind the listener after an extension reload, then retry exactly once.
     if (!chrome.scripting || !chrome.scripting.executeScript) return false;
     try {
       await chrome.scripting.executeScript({target:{tabId},files:["app-bridge.js"]});
-      await chrome.tabs.sendMessage(tabId, payload);
-      return true;
+      return await sendAndConfirm();
     } catch (retryError) {
       console.warn("Could not deliver Gemini response to SRT app tab", tabId, retryError);
       return false;
@@ -103,5 +129,5 @@ chrome.runtime.onMessage.addListener((message) => {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (!message || message.type !== "SRT_GEMINI_PROGRESS") return;
-  forwardToRequestingApp(message, {type:"SRT_AUTOMATION_STATUS",message:message.message});
+  forwardToRequestingApp(message, {type:"SRT_AUTOMATION_STATUS",taskId:message.taskId,message:message.message});
 });

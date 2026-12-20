@@ -136,7 +136,7 @@ IKUTI ATURAN KETAT BERIKUT TANPA KECUALI:
 2. URUTAN HARUS SAMA PERSIS: Urutan objek pada hasil WAJIB identik dengan urutan pada input, berdasarkan nilai "i" masing-masing.
 3. JANGAN UBAH "i": Nilai properti "i" pada setiap objek wajib dibiarkan utuh dan sama persis seperti aslinya.
 4. TERJEMAHKAN SEMUA & JANGAN KOSONG: Setiap satu pun nilai "t" WAJIB diterjemahkan secara individual. Dilarang membiarkan ada teks yang kosong. Jika berupa interjeksi/desahan, sesuaikan ke padanan natural Bahasa Indonesia.
-5. STRUKTUR JSON: Kembalikan seluruh data dalam format array of objects yang identik strukturnya dengan input, dibungkus dalam satu blok kode ```json.
+5. STRUKTUR JSON: Kembalikan seluruh data dalam format array of objects yang identik strukturnya dengan input, dibungkus dalam satu blok javascript.
 6. HANYA JSON SAJA: Di dalam blok kode, berikan hanya array JSON hasil akhir. Dilarang menyisipkan teks lain, penjelasan, atau catatan.
 7. PANJANG BARIS: Jaga agar tiap baris maksimal sekitar 40 karakter dan maksimal 2 baris. Jika perlu 2 baris, pisahkan dengan \n di dalam nilai "t".
 8. KONTEKS: Dialog film, pembicara bisa laki-laki atau perempuan.
@@ -236,6 +236,10 @@ let autoDispatchTimer=null;
 let autoGeminiInFlight=false;
 let autoGeminiActiveTaskId=null;
 let autoGeminiTaskCounter=0;
+let autoGeminiAckTimer=null;
+let autoGeminiStartTimer=null;
+let autoGeminiResultTimer=null;
+let autoGeminiStartedTaskId=null;
 let multiFileWorkspace=[];
 let activeMultiFileId=null;
 let switchingMultiFiles=false;
@@ -420,6 +424,24 @@ function startAutoGemini(){
  dispatchAutoGeminiTask();
 }
 
+function clearAutoGeminiTimers(){
+ if(autoGeminiAckTimer!==null){clearTimeout(autoGeminiAckTimer);autoGeminiAckTimer=null;}
+ if(autoGeminiStartTimer!==null){clearTimeout(autoGeminiStartTimer);autoGeminiStartTimer=null;}
+ if(autoGeminiResultTimer!==null){clearTimeout(autoGeminiResultTimer);autoGeminiResultTimer=null;}
+}
+
+function failAutoGeminiHandshake(taskId,message){
+ if(autoGeminiActiveTaskId!==taskId||!autoGeminiInFlight)return;
+ clearAutoGeminiTimers();
+ autoGeminiInFlight=false;
+ autoGeminiActiveTaskId=null;
+ autoGeminiStartedTaskId=null;
+ autoGeminiMode=false;
+ multiFileAutoMode=false;
+ adaptiveQueue.paused=true;
+ setAdaptiveStatus(message+" Tugas aktif tetap tersimpan dan tidak dikirim ulang otomatis.",true);
+}
+
 function dispatchAutoGeminiTask(){
  if(!autoGeminiMode||adaptiveQueue.paused||autoGeminiInFlight)return;
  if(autoDispatchTimer!==null){clearTimeout(autoDispatchTimer);autoDispatchTimer=null;}
@@ -431,6 +453,11 @@ function dispatchAutoGeminiTask(){
  autoGeminiActiveTaskId=taskId;
  const payload={prompt:document.getElementById("systemPrompt").value.trim(),items:toAiJsonItems(task.items),taskId};
  setAdaptiveStatus(`Mengirim satu kali ${task.items.length} dialog ke Gemini. ${adaptiveTaskSummary()}`);
+ autoGeminiStartedTaskId=null;
+ clearAutoGeminiTimers();
+ autoGeminiAckTimer=setTimeout(()=>{
+  failAutoGeminiHandshake(taskId,"Tidak ada konfirmasi penerimaan dari extension dalam 15 detik. Periksa apakah extension aktif dan tab Gemini terbuka.");
+ },15000);
  window.postMessage({source:"srt-batch-app",type:"SRT_GEMINI_SEND",task:payload},"*");
 }
 
@@ -448,26 +475,51 @@ function handleAutoGeminiMessage(event){
  const d=event.data;
  if(d.type==="SRT_AUTO_ACK"){
   if((d.taskId&&d.taskId!==autoGeminiActiveTaskId)||(!d.taskId&&!autoGeminiInFlight))return;
+  if(autoGeminiAckTimer!==null){clearTimeout(autoGeminiAckTimer);autoGeminiAckTimer=null;}
   const status=document.getElementById("extensionStatus");
-  if(d.ok){if(status)status.textContent="Status ekstensi: terhubung ke tab Gemini.";}
-  else{
+  if(d.ok){
+   if(status)status.textContent="Status ekstensi: extension dan bridge Gemini menerima tugas.";
+   if(autoGeminiStartedTaskId!==autoGeminiActiveTaskId){
+    setAdaptiveStatus("Extension menerima tugas. Menunggu bridge Gemini mulai memproses…");
+    const taskId=autoGeminiActiveTaskId;
+    autoGeminiStartTimer=setTimeout(()=>{
+     failAutoGeminiHandshake(taskId,"Extension menerima tugas, tetapi bridge Gemini tidak mengirim konfirmasi mulai dalam 20 detik. Periksa tab Gemini dan Console.");
+    },20000);
+   }
+  }else{
+   clearAutoGeminiTimers();
    autoGeminiInFlight=false;
    autoGeminiActiveTaskId=null;
+   autoGeminiStartedTaskId=null;
    if(status)status.textContent="Status ekstensi: gagal terhubung — "+(d.error||"tidak diketahui");
    autoGeminiMode=false;
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
-   setAdaptiveStatus("Ekstensi tidak dapat menerima tugas: "+(d.error||"tidak diketahui")+". Tugas tidak dikirim ulang otomatis.",true);
+   setAdaptiveStatus("Extension tidak dapat meneruskan tugas ke bridge Gemini: "+(d.error||"tidak diketahui")+". Tugas tetap tersimpan dan tidak dikirim ulang otomatis.",true);
   }
   return;
  }
- if(d.type==="SRT_AUTO_STATUS"){setAdaptiveStatus("Gemini: "+d.message);return;}
+ if(d.type==="SRT_AUTO_STATUS"){
+  if(d.taskId ? d.taskId!==autoGeminiActiveTaskId : !autoGeminiInFlight)return;
+  autoGeminiStartedTaskId=autoGeminiActiveTaskId;
+  if(autoGeminiAckTimer!==null){clearTimeout(autoGeminiAckTimer);autoGeminiAckTimer=null;}
+  if(autoGeminiStartTimer!==null){clearTimeout(autoGeminiStartTimer);autoGeminiStartTimer=null;}
+  if(autoGeminiResultTimer!==null)clearTimeout(autoGeminiResultTimer);
+  const taskId=autoGeminiActiveTaskId;
+  autoGeminiResultTimer=setTimeout(()=>{
+   failAutoGeminiHandshake(taskId,"Bridge Gemini tidak mengembalikan hasil dalam 270 detik. Periksa apakah Gemini masih memproses prompt sebelum mencoba lagi.");
+  },270000);
+  setAdaptiveStatus("Gemini: "+d.message);
+  return;
+ }
  if(d.type==="SRT_AUTO_RESULT"){
   // Terima ekstensi lama tanpa taskId hanya bila satu tugas sedang menunggu.
   // Respons lama/duplikat diabaikan setelah kunci tugas dilepas.
   if(d.taskId ? d.taskId!==autoGeminiActiveTaskId : !autoGeminiInFlight)return;
+  clearAutoGeminiTimers();
   autoGeminiInFlight=false;
   autoGeminiActiveTaskId=null;
+  autoGeminiStartedTaskId=null;
   if(d.error){
    autoGeminiMode=false;
    multiFileAutoMode=false;
@@ -492,6 +544,7 @@ window.addEventListener("message",handleAutoGeminiMessage);
 
 function pauseAdaptiveQueue(){
  autoGeminiMode=false;
+ clearAutoGeminiTimers();
  clearTimeout(autoDispatchTimer);
  adaptiveQueue.paused=true;
  setAdaptiveStatus("Antrean dijeda. Tugas aktif dan tugas menunggu tetap tersimpan.");
