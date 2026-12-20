@@ -14,6 +14,8 @@
       completedTaskIds:new Set()
     });
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const MAX_GEMINI_RESULT_BYTES = 2 * 1024 * 1024;
+  const getUtf8ByteLength = value => new TextEncoder().encode(String(value)).byteLength;
   const status = (message,returnTabId) => chrome.runtime.sendMessage({
     type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:runtimeState.activeTaskId
   });
@@ -522,7 +524,16 @@
       runtimeState.completedTaskIds.add(taskId);
       if (runtimeState.completedTaskIds.size > 30) runtimeState.completedTaskIds.delete(runtimeState.completedTaskIds.values().next().value);
     }
-    chrome.runtime.sendMessage({type:"SRT_GEMINI_FINISHED",...payload,taskId:taskId||null});
+    let safePayload = payload;
+    if (typeof payload?.result === "string" &&
+        getUtf8ByteLength(payload.result) > MAX_GEMINI_RESULT_BYTES) {
+      safePayload = {
+        error:"[result_too_large] Hasil Gemini melebihi batas aman 2 MiB dan tidak diteruskan ke penyimpanan. Kurangi jumlah dialog per Sub-Batch, lalu jalankan ulang tugas setelah memeriksa percakapan Gemini.",
+        status:"failed",
+        returnTabId:payload.returnTabId
+      };
+    }
+    chrome.runtime.sendMessage({type:"SRT_GEMINI_FINISHED",...safePayload,taskId:taskId||null});
   }
 
   async function run(task) {
