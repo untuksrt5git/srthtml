@@ -338,8 +338,6 @@ async function commitTerminalResult(message) {
         [PENDING_RESULTS_KEY]:next,
         [ACTIVE_TASK_STORAGE_KEY]:{...active,phase:"terminal",resultId:entry.resultId}
       });
-      await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
-      return {accepted:true,saved:true,entry};
     } catch (error) {
       console.warn("Could not persist terminal Gemini result", error);
       // Preserve a small durable terminal claim where possible, so a later
@@ -353,6 +351,14 @@ async function commitTerminalResult(message) {
       }
       return {accepted:true,saved:false,entry};
     }
+    try {
+      await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
+    } catch (error) {
+      // The result itself is durable. Leave the terminal marker for the matching
+      // app ACK to clear; do not make the bridge retry an already-saved result.
+      console.warn("Could not clear terminal active marker; awaiting matching ACK", error);
+    }
+    return {accepted:true,saved:true,entry};
   });
 }
 
@@ -412,8 +418,9 @@ async function deliverPendingResultForTask(tabId, taskId) {
 chrome.runtime.onMessage.addListener((message, sender) => {
   if (message?.type !== "SRT_APP_RESULT_ACK" || !message.taskId || !Number.isInteger(sender?.tab?.id)) return;
   void withPendingResultsWriteLock(async () => {
-    const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
+    const stored = await chrome.storage.local.get([PENDING_RESULTS_KEY,ACTIVE_TASK_STORAGE_KEY]);
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+    const active = stored?.[ACTIVE_TASK_STORAGE_KEY];
     const matchesAck = item => item.taskId === message.taskId &&
       item.returnTabId === sender.tab.id &&
       (message.resultId ? item.resultId === message.resultId : !item.resultId);
@@ -421,6 +428,10 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     if (!owned) return;
     const remaining = pending.filter(item => !matchesAck(item));
     await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
+    if (active?.taskId === message.taskId && active.phase === "terminal" &&
+        message.resultId && active.resultId === message.resultId) {
+      await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
+    }
   }).catch(error => {
     console.warn("Could not acknowledge processed Gemini result", error);
   });
