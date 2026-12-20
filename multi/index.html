@@ -1684,8 +1684,14 @@ function validateSnapshotData(snapshot){
  if(snapshot.batchSubSizes!==undefined&&snapshot.batchSubSizes!==null&&(!Array.isArray(snapshot.batchSubSizes)||snapshot.batchSubSizes.some(x=>!Number.isInteger(Number(x))||Number(x)<0||Number(x)>600)))throw new Error("Konfigurasi Sub-Batch di dalam cadangan tidak valid.");
  const storage=snapshot.translationStorage??{};
  if(typeof storage!=="object"||Array.isArray(storage))throw new Error("Penyimpanan terjemahan di dalam cadangan tidak valid.");
+ const batches=buildBatches(snapshot.parsedData,batchSize,subSize,snapshot.batchSubSizes||null);
  for(const [key,value] of Object.entries(storage)){
-  if(!/^\d+_\d+$/.test(key)||typeof value!=="string")throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
+  if(!/^\\d+_\\d+$/.test(key)||typeof value!=="string"||!value.trim())throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
+  const [batchIndex,subIndex]=key.split("_").map(Number);
+  const expected=batches[batchIndex]?.subs[subIndex];
+  if(!expected)throw new Error("Penyimpanan terjemahan merujuk ke Batch/Sub-Batch yang tidak ada: "+key+".");
+  try{validateTranslation(value,expected);}
+  catch(error){throw new Error("Hasil terjemahan pada Batch/Sub-Batch "+key+" tidak valid: "+error.message);}
  }
  return true;
 }
