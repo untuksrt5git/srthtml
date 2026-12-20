@@ -624,7 +624,9 @@ function rememberProcessedAutoGeminiTask(taskId,resultId){
  if(!taskId)return false;
  if(!hasProcessedAutoGeminiResult(taskId,resultId))autoGeminiProcessedTaskIds.push({taskId,resultId:resultId||null});
  autoGeminiProcessedTaskIds=autoGeminiProcessedTaskIds.slice(-100);
- localStorage.setItem(AUTO_PROCESSED_TASKS_KEY,JSON.stringify(autoGeminiProcessedTaskIds));
+ // The authoritative receipt was committed atomically with the workspace.
+ // This separate key is only a best-effort compatibility mirror.
+ try{localStorage.setItem(AUTO_PROCESSED_TASKS_KEY,JSON.stringify(autoGeminiProcessedTaskIds));}catch(_){}
  return true;
 }
 
@@ -682,7 +684,7 @@ function handleAutoGeminiResult(d){
  } finally {
   // The result may be ACKed only after both the workspace and processed-task receipt are durable.
   if(!processingFailed){
-   if(!persistAppState(false)){
+   if(!persistAppState(false,{taskId:d.taskId,resultId})){
     processingFailed=true;
     autoGeminiMode=false;
     multiFileAutoMode=false;
@@ -1858,12 +1860,23 @@ function captureActiveMultiFile(){
  const file=getMultiFileById(activeMultiFileId);
  if(file)file.snapshot=getAppSnapshot();
 }
-function persistAppState(showMessage=true){
+function persistAppState(showMessage=true,processedReceipt=null){
  if(restoringState||switchingMultiFiles||!globalParsedData.length||autosaveDisabled)return false;
  try{
   captureActiveMultiFile();
-  const workspace={app:"SRT Multi-File Batch Translator",version:1,savedAt:new Date().toISOString(),activeFileId:activeMultiFileId,files:multiFileWorkspace};
+  const receipts=autoGeminiProcessedTaskIds.slice(-100);
+  if(processedReceipt&&typeof processedReceipt.taskId==="string"&&processedReceipt.taskId){
+   const receipt={taskId:processedReceipt.taskId,resultId:processedReceipt.resultId||null};
+   if(!receipts.some(item=>item&&typeof item==="object"&&item.taskId===receipt.taskId&&(item.resultId||null)===receipt.resultId))receipts.push(receipt);
+  }
+  const boundedReceipts=receipts.slice(-100);
+  const workspace={app:"SRT Multi-File Batch Translator",version:1,savedAt:new Date().toISOString(),activeFileId:activeMultiFileId,files:multiFileWorkspace,processedReceipts:boundedReceipts};
+  // Workspace changes and the matching result receipt share one atomic storage write.
   localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(workspace));
+  if(processedReceipt){
+   autoGeminiProcessedTaskIds=boundedReceipts;
+   try{localStorage.setItem(AUTO_PROCESSED_TASKS_KEY,JSON.stringify(boundedReceipts));}catch(_){}
+  }
   renderMultiFileList();
   if(showMessage){
    const time=new Date().toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
@@ -2126,6 +2139,14 @@ function restoreAutosave(){
   if(!raw){renderMultiFileList();showAutosaveStatus("Autosave multi-file: belum ada proyek tersimpan.");return;}
   if(raw.length>MAX_BACKUP_TEXT_CHARS)throw new Error("Data autosave melebihi batas aman 20 MB dan tidak dimuat.");
   const data=JSON.parse(raw);
+  if(Array.isArray(data.processedReceipts)){
+   const restoredReceipts=data.processedReceipts.filter(item=>item&&typeof item==="object"&&!Array.isArray(item)&&typeof item.taskId==="string"&&(item.resultId===null||typeof item.resultId==="string"));
+   for(const receipt of restoredReceipts){
+    if(!autoGeminiProcessedTaskIds.some(item=>item&&typeof item==="object"&&item.taskId===receipt.taskId&&(item.resultId||null)===(receipt.resultId||null)))autoGeminiProcessedTaskIds.push(receipt);
+   }
+   autoGeminiProcessedTaskIds=autoGeminiProcessedTaskIds.slice(-100);
+   try{localStorage.setItem(AUTO_PROCESSED_TASKS_KEY,JSON.stringify(autoGeminiProcessedTaskIds));}catch(_){}
+  }
   let skippedFiles=0;
   if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
    const normalized=normalizeMultiFileEntries(data.files);
