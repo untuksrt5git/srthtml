@@ -646,6 +646,7 @@ function handleAutoGeminiResult(d){
   autoGeminiActiveTaskId=null;
   autoGeminiStartedTaskId=null;
   if(d.error){
+   processingFailed=true;
    if(String(d.error).startsWith("[gemini_refusal]")){
     pauseAdaptiveQueueForGeminiRefusal(d.error);
     return;
@@ -658,6 +659,7 @@ function handleAutoGeminiResult(d){
    return;
   }
   if(typeof d.result!=="string"||!d.result.trim()){
+   processingFailed=true;
    autoGeminiMode=false;
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
@@ -666,6 +668,7 @@ function handleAutoGeminiResult(d){
    return;
   }
   if(isGeminiPolicyRefusalResponse(d.result)){
+   processingFailed=true;
    document.getElementById("currentTranslatedInput").value=d.result;
    pauseAdaptiveQueueForGeminiRefusal("isi respons Gemini dikenali sebagai penolakan kebijakan.");
    return;
