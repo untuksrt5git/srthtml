@@ -1742,7 +1742,7 @@ function validateSnapshotData(snapshot){
  return true;
 }
 function normalizeMultiFileEntries(files){
- const used=new Set(),remap=new Map(),normalized=[];
+ const used=new Set(),remap=new Map(),ambiguousIds=new Set(),normalized=[];
  let skipped=0;
  for(const item of files){
   if(!item||!item.snapshot){skipped++;continue;}
@@ -1751,7 +1751,17 @@ function normalizeMultiFileEntries(files){
   let id=typeof originalId==="string"&&/^srtfile-[a-z0-9-]{1,80}$/.test(originalId)&&!used.has(originalId)?originalId:makeMultiFileId();
   while(used.has(id))id=makeMultiFileId();
   used.add(id);
-  if(!remap.has(originalId))remap.set(originalId,id);
+  // An activeFileId is safe to remap only when its source ID identifies
+  // exactly one valid entry. Duplicate IDs are ambiguous; let the caller
+  // fall back to the first valid file instead of silently selecting one.
+  if(typeof originalId==="string"&&originalId&&!ambiguousIds.has(originalId)){
+   if(remap.has(originalId)){
+    remap.delete(originalId);
+    ambiguousIds.add(originalId);
+   }else{
+    remap.set(originalId,id);
+   }
+  }
   normalized.push({...item,id,name:String(item.name||"subtitle.srt")});
  }
  return {files:normalized,remap,skipped};
