@@ -452,7 +452,10 @@ function handleAutoGeminiMessage(event){
  if(event.source!==window||event.data?.source!=="srt-gemini-extension")return;
  const d=event.data;
  if(d.type==="SRT_AUTO_ACK"){
-  if(autoGeminiDiscardTaskId&&(d.taskId===autoGeminiDiscardTaskId||!d.taskId))return;
+  if(autoGeminiDiscardTaskId&&(d.taskId===autoGeminiDiscardTaskId||!d.taskId)){
+   if(!d.ok){autoGeminiDiscardTaskId=null;autoGeminiInFlight=false;autoGeminiActiveTaskId=null;if(autoGeminiMode&&!adaptiveQueue.paused)scheduleAutoGeminiNext();}
+   return;
+  }
   if((d.taskId&&d.taskId!==autoGeminiActiveTaskId)||(!d.taskId&&!autoGeminiInFlight))return;
   const status=document.getElementById("extensionStatus");
   if(d.ok){if(status)status.textContent="Status ekstensi: terhubung ke tab Gemini.";}
