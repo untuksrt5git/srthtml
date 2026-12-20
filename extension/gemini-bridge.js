@@ -277,19 +277,25 @@
     return true;
   }
 
-  function isGuestChatBlocked() {
-    // Dialog yang terdeteksi secara eksplisit adalah penghalang yang pasti.
-    const dialogState = findSignInDialog();
-    if (dialogState.ambiguous || dialogState.root) return true;
+  function getVisibleComposerCandidates() {
+    const selectors = [
+      'rich-textarea [contenteditable="true"]',
+      '[contenteditable="true"][role="textbox"]',
+      "textarea"
+    ];
+    const candidates = [];
+    for (const selector of selectors) {
+      for (const element of document.querySelectorAll(selector)) {
+        if (!candidates.includes(element) && isActuallyVisible(element)) {
+          candidates.push(element);
+        }
+      }
+    }
+    return candidates;
+  }
 
-    const editor = findEditor();
-    // Teks ajakan login yang menetap di halaman bukan bukti blokir
-    // apabila editor masih terlihat dan siap menerima pesan.
-    if (!editor || !isActuallyVisible(editor) || isEditorReady(editor)) return false;
-    if (!hasSignInPromptText()) return false;
-
-    // Tanpa dialog, anggap terblokir hanya jika editor yang terlihat
-    // secara eksplisit dinonaktifkan/tidak dapat diedit.
+  function isComposerExplicitlyDisabled(editor) {
+    if (!editor) return false;
     return Boolean(
       editor.disabled ||
       editor.readOnly ||
@@ -297,6 +303,24 @@
       editor.getAttribute("aria-readonly") === "true" ||
       (editor.hasAttribute("contenteditable") && editor.getAttribute("contenteditable") === "false")
     );
+  }
+
+  function isGuestChatBlocked() {
+    // Dialog login yang eksplisit atau ambigu selalu menghentikan tugas.
+    const dialogState = findSignInDialog();
+    if (dialogState.ambiguous || dialogState.root) return true;
+
+    // Jangan menyimpulkan blokir hanya dari banner/teks login.
+    if (!hasSignInPromptText()) return false;
+
+    // findEditor() sengaja membuang kandidat disabled. Periksa kandidat composer
+    // yang terlihat secara terpisah agar editor terkunci tidak luput terdeteksi.
+    const candidates = getVisibleComposerCandidates();
+    if (!candidates.length) return false;
+
+    // Jika setidaknya satu composer masih dapat diedit, teks login saja bukan
+    // bukti bahwa sesi tamu diblokir. Jika semuanya eksplisit disabled, blokir.
+    return candidates.every(isComposerExplicitlyDisabled);
   }
 
   async function dismissSignInPromptIfPossible(taskState, checkNonDialogBlock = true) {
