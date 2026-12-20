@@ -666,34 +666,6 @@ function handleAutoGeminiResult(d){
    return;
   }
   document.getElementById("currentTranslatedInput").value=d.result;
-   const task=adaptiveQueue.current;
-   if(task&&task.items.length>1){
-    const split=splitAdaptiveTask(task,"Gemini menolak prompt karena terdeteksi konten seksual eksplisit.");
-    if(split){
-     setAdaptiveStatus("Gemini menolak batch. Sub-batch diperkecil otomatis; antrean tetap berjalan. "+adaptiveTaskSummary(),true);
-     persistAppState(false);
-     scheduleAutoGeminiNext();
-     return;
-    }
-   }
-   if(task&&task.items.length===1){
-    const failedId=task.items[0].id;
-    adaptiveQueue.failedIds=Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[];
-    if(!adaptiveQueue.failedIds.includes(failedId))adaptiveQueue.failedIds.push(failedId);
-    adaptiveQueue.current=null;
-    persistAppState(false);
-    advanceAdaptiveQueue();
-    scheduleAutoGeminiNext();
-    return;
-   }
-   autoGeminiMode=false;
-   multiFileAutoMode=false;
-   adaptiveQueue.paused=true;
-   setAdaptiveStatus("Gemini menolak respons, tetapi tugas aktif tidak dapat diidentifikasi. Antrean dijeda tanpa mengulang otomatis.",true);
-   persistAppState(false);
-   return;
-  }
-  document.getElementById("currentTranslatedInput").value=d.result;
   inspectTranslationInput();
   processAdaptiveResponse();
   scheduleAutoGeminiNext();
@@ -1943,7 +1915,7 @@ async function processMultiSRTInternal(){
    const seen=new Set(),duplicates=[];
    parsed.forEach(item=>{if(seen.has(item.id))duplicates.push(item.id);seen.add(item.id);});
    if(duplicates.length){errors.push(file.name+": ID duplikat ("+[...new Set(duplicates)].slice(0,12).join(", ")+").");continue;}
-   candidates.push({file,parsed});
+   seenNames.add(normalizedName);\n   candidates.push({file,parsed});
   }catch(error){errors.push(file.name+": "+(error.message||"gagal diproses"));}
  }
  if(autoGeminiMode||autoGeminiInFlight){input.value="";alert("Antrean Gemini aktif. Penambahan file dibatalkan agar tugas yang sedang berjalan tetap aman.");return;}
