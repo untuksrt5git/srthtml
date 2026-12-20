@@ -457,10 +457,10 @@
     return extractCompleteJsonArray(text) || text;
   }
 
-  async function waitForSendAccepted(editor, prompt, previous, expectedPath=location.pathname, timeoutMs=12000) {
+  async function waitForSendAccepted(editor, prompt, previous, expectedUrl=location.href, timeoutMs=12000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (location.pathname !== expectedPath) return false;
+      if (location.href !== expectedUrl) return false;
       // These are independent signals that the single click was consumed:
       // Gemini began generating, the editor was cleared/replaced, or a new
       // response appeared. Never click Send a second time when state is unclear.
@@ -478,14 +478,14 @@
     return false;
   }
 
-  async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}, expectedPath=location.pathname) {
+  async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}, expectedUrl=location.href) {
     const start = Date.now();
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
       // Jangan kaitkan jawaban percakapan lain dengan tugas ini.
       // Navigasi SPA dapat mengganti percakapan tanpa reload penuh.
-      if (location.pathname !== expectedPath) {
+      if (location.href !== expectedUrl) {
         throw new Error("[conversation_changed] Percakapan Gemini berubah ketika tugas masih berjalan. Respons dari percakapan lain tidak akan digunakan; periksa tab Gemini sebelum melanjutkan.");
       }
       const generating = isGenerating();
@@ -546,6 +546,13 @@
       const signInState = {notNowClicked:false};
       status("Memeriksa akses tamu dan menyiapkan prompt…",task.returnTabId);
       await ensureGuestAccess(signInState);
+      // Simpan identitas navigasi sebelum menyentuh composer. Snapshot yang sama
+      // wajib bertahan sampai jawaban selesai; jangan mengambil baseline baru
+      // setelah Send karena itu dapat mengadopsi percakapan yang sudah berubah.
+      const conversationUrl = location.href;
+      if (isGenerating()) {
+        throw new Error("[conversation_busy] Gemini masih menghasilkan respons sebelum tugas baru dimulai. Pengiriman dibatalkan agar respons lama tidak dianggap sebagai hasil tugas ini.");
+      }
       const previous = readLastAnswer();
       const editor = findEditor();
       if (!isEditorReady(editor)) {
@@ -565,20 +572,26 @@
           !isEditorReady(editor) || currentEditorText !== prompt) {
         throw new Error("Kolom pesan berubah atau tidak lagi memuat prompt tugas ini. Pengiriman dibatalkan untuk mencegah prompt salah terkirim.");
       }
+      if (location.href !== conversationUrl) {
+        throw new Error("[conversation_changed] URL percakapan berubah ketika prompt disiapkan. Pengiriman dibatalkan.");
+      }
+      if (isGenerating()) {
+        throw new Error("[conversation_busy] Gemini mulai menghasilkan respons lain ketika prompt disiapkan. Pengiriman dibatalkan agar respons tersebut tidak tertukar dengan tugas ini.");
+      }
       const send = findSendButton(editor);
       if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan atau ambigu. Tidak ada tombol lain di halaman yang diklik.");
       if (!send.isConnected || !isActuallyVisible(send) || !isEnabledAction(send) ||
-          findEditor() !== editor || !isEditorReady(editor)) {
-        throw new Error("Kolom pesan atau tombol Kirim berubah sebelum diklik. Pengiriman dibatalkan.");
+          findEditor() !== editor || !isEditorReady(editor) ||
+          location.href !== conversationUrl || isGenerating()) {
+        throw new Error("Kolom pesan, navigasi percakapan, atau status generasi berubah sebelum diklik. Pengiriman dibatalkan.");
       }
-      const sendPath = location.pathname;
       send.click();
-      const accepted = await waitForSendAccepted(editor,prompt,previous,sendPath);
+      const accepted = await waitForSendAccepted(editor,prompt,previous,conversationUrl);
       if (!accepted) {
         throw new Error("[send_state_unknown] Tombol Kirim diklik satu kali, tetapi tidak ada bukti editor dikosongkan/diganti atau Gemini mulai merespons. Prompt tidak diklik ulang otomatis untuk menghindari duplikasi; periksa percakapan Gemini.");
       }
       status("Pengiriman diterima. Menunggu jawaban Gemini…",task.returnTabId);
-      const rawResult = await waitForAnswer(previous,240000,signInState,location.pathname);
+      const rawResult = await waitForAnswer(previous,240000,signInState,conversationUrl);
       if (isGeminiPolicyRefusal(rawResult)) {
         sendFinished({
           error:"[gemini_refusal] Gemini menolak memproses prompt karena terdeteksi konten seksual eksplisit. Antrean dijeda; prompt tidak dipecah atau dikirim ulang otomatis.",
