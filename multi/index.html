@@ -489,7 +489,17 @@ function dispatchAutoGeminiTask(){
  clearAutoGeminiTimers();
  // Simpan current task sebelum menyerahkannya ke extension. Jika tab ditutup
  // atau browser crash setelah postMessage, antrean tetap dapat dipulihkan.
- persistAppState(false);
+ if(!persistAppState(false)){
+  clearAutoGeminiTimers();
+  autoGeminiInFlight=false;
+  autoGeminiActiveTaskId=null;
+  autoGeminiStartedTaskId=null;
+  autoGeminiMode=false;
+  multiFileAutoMode=false;
+  adaptiveQueue.paused=true;
+  setAdaptiveStatus("Tugas tidak dikirim: autosave tidak tersedia atau gagal. Aktifkan autosave dan pastikan ruang penyimpanan cukup, lalu mulai ulang secara manual.",true);
+  return;
+ }
  autoGeminiAckTimer=setTimeout(()=>{
   failAutoGeminiHandshake(taskId,"Tidak ada konfirmasi penerimaan dari extension dalam 15 detik. Periksa apakah extension aktif dan tab Gemini terbuka.");
  },15000);
@@ -655,16 +665,24 @@ function handleAutoGeminiResult(d){
   setAdaptiveStatus("Hasil Gemini diterima tetapi gagal diproses: "+(error?.message||String(error))+". Hasil tetap dipertahankan untuk pemulihan.",true);
   try { persistAppState(false); } catch (_) {}
  } finally {
-  // Persist a processed-task receipt before ACK. A replay after a lost ACK can then be ACKed safely.
+  // The result may be ACKed only after both the workspace and processed-task receipt are durable.
   if(!processingFailed){
-   try {
-    rememberProcessedAutoGeminiTask(d.taskId);
-   } catch(error) {
+   if(!persistAppState(false)){
     processingFailed=true;
     autoGeminiMode=false;
     multiFileAutoMode=false;
     adaptiveQueue.paused=true;
-    setAdaptiveStatus("Hasil sudah diproses, tetapi tanda penerimaan tidak dapat disimpan. Hasil tetap berada di antrean ekstensi untuk pemulihan.",true);
+    setAdaptiveStatus("Hasil Gemini belum dapat disimpan ke autosave. ACK ditahan agar hasil tetap berada di antrean ekstensi; aktifkan kembali autosave lalu pulihkan.",true);
+   }else{
+    try {
+     rememberProcessedAutoGeminiTask(d.taskId);
+    } catch(error) {
+     processingFailed=true;
+     autoGeminiMode=false;
+     multiFileAutoMode=false;
+     adaptiveQueue.paused=true;
+     setAdaptiveStatus("Hasil sudah diproses, tetapi tanda penerimaan tidak dapat disimpan. Hasil tetap berada di antrean ekstensi untuk pemulihan.",true);
+    }
    }
   }
   if(!processingFailed)Promise.resolve().then(()=>acknowledgeAutoGeminiResult(d.taskId));
@@ -1790,17 +1808,18 @@ function captureActiveMultiFile(){
  if(file)file.snapshot=getAppSnapshot();
 }
 function persistAppState(showMessage=true){
- if(restoringState||switchingMultiFiles||!globalParsedData.length)return;
- captureActiveMultiFile();
- if(autosaveDisabled){renderMultiFileList();return;}
+ if(restoringState||switchingMultiFiles||!globalParsedData.length||autosaveDisabled)return false;
  try{
+  captureActiveMultiFile();
   const workspace={app:"SRT Multi-File Batch Translator",version:1,savedAt:new Date().toISOString(),activeFileId:activeMultiFileId,files:multiFileWorkspace};
-  localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(workspace));renderMultiFileList();
+  localStorage.setItem(AUTOSAVE_KEY,JSON.stringify(workspace));
+  renderMultiFileList();
   if(showMessage){
    const time=new Date().toLocaleTimeString("id-ID",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
    showAutosaveStatus("Autosave multi-file: tersimpan "+time);
   }
- }catch(error){showAutosaveStatus("Autosave gagal. Penyimpanan browser mungkin penuh; ekspor cadangan JSON.",true);}
+  return true;
+ }catch(error){showAutosaveStatus("Autosave gagal. Penyimpanan browser mungkin penuh; ekspor cadangan JSON.",true);return false;}
 }
 function loadMultiFile(id,skipCapture=false,fromAutoQueue=false){
  const file=getMultiFileById(id);
