@@ -588,7 +588,7 @@ function acknowledgeAutoGeminiResult(taskId,resultId){
 
 function hasProcessedAutoGeminiResult(taskId,resultId){
  return autoGeminiProcessedTaskIds.some(item=>{
-  if(typeof item==="string")return item===taskId; // legacy receipt format
+  if(typeof item==="string")return item===taskId&&!resultId; // legacy receipt only matches legacy results
   return item&&item.taskId===taskId&&(item.resultId||null)===(resultId||null);
  });
 }
