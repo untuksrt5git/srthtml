@@ -2027,34 +2027,46 @@ function exportBackupJSON(){
  a.href=url;a.download="srt-multi-file-backup.json";document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1200);
  showAutosaveStatus("Cadangan seluruh file berhasil dibuat.");
 }
+let backupImportInProgress=false;
 function importBackupJSON(file){
  if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini masih aktif. Jeda dan selesaikan tugas terlebih dahulu sebelum memuat cadangan.");return;}
  if(!file)return;
- const reader=new FileReader();reader.onerror=()=>alert("File cadangan gagal dibaca.");
- reader.onload=event=>{
-  try{
-   if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini mulai berjalan saat file cadangan dibaca. Impor dibatalkan agar tugas aktif tidak tertimpa.");return;}
-   const data=JSON.parse(String(event.target.result||""));
-   if(!confirm("Muat cadangan ini? Proyek multi-file yang sedang terbuka akan digantikan."))return;
-   if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini sedang aktif. Impor dibatalkan.");return;}
-   let skippedFiles=0;
-   if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
-    const normalized=normalizeMultiFileEntries(data.files);
-    if(!normalized.files.length)throw new Error("Cadangan tidak memiliki file SRT valid.");
-    skippedFiles=normalized.skipped;
-    multiFileWorkspace=normalized.files;
-    const mappedActive=normalized.remap.get(data.activeFileId);
-    activeMultiFileId=multiFileWorkspace.some(item=>item.id===mappedActive)?mappedActive:(multiFileWorkspace[0]?.id||null);
-   }else if(Array.isArray(data.parsedData)&&data.parsedData.length){
-    validateSnapshotData(data);
-    const id=makeMultiFileId();multiFileWorkspace=[{id:id,name:(data.originalFileName||"subtitle")+".srt",snapshot:data}];activeMultiFileId=id;
-   }else{throw new Error("File cadangan bukan format SRT yang didukung.");}
-   autosaveDisabled=false;if(activeMultiFileId)loadMultiFile(activeMultiFileId,true);
-   persistAppState(false);renderMultiFileList();showAutosaveStatus("Cadangan multi-file berhasil dimuat."+(skippedFiles?" "+skippedFiles+" entri file tidak valid dilewati.":""));
-   alert("Berhasil memulihkan "+multiFileWorkspace.length+" file SRT."+(skippedFiles?" ("+skippedFiles+" entri tidak valid dilewati).":"."));
-  }catch(error){alert("Cadangan tidak dapat dimuat: "+error.message);}
- };
- reader.readAsText(file);
+ if(backupImportInProgress){showAutosaveStatus("Impor cadangan sedang berlangsung. Tunggu hingga selesai.");return;}
+ backupImportInProgress=true;
+ clearTimeout(autosaveTimer);autosaveTimer=null;
+ const finishImport=()=>{backupImportInProgress=false;};
+ try{
+  const reader=new FileReader();
+  reader.onerror=()=>{finishImport();alert("File cadangan gagal dibaca.");};
+  reader.onabort=()=>{finishImport();showAutosaveStatus("Impor cadangan dibatalkan.");};
+  reader.onload=event=>{
+   try{
+    if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini mulai berjalan saat file cadangan dibaca. Impor dibatalkan agar tugas aktif tidak tertimpa.");return;}
+    const data=JSON.parse(String(event.target.result||""));
+    let nextWorkspace,nextActiveId,skippedFiles=0;
+    if(data.app==="SRT Multi-File Batch Translator"&&Array.isArray(data.files)){
+     const normalized=normalizeMultiFileEntries(data.files);
+     if(!normalized.files.length)throw new Error("Cadangan tidak memiliki file SRT valid.");
+     skippedFiles=normalized.skipped;
+     nextWorkspace=normalized.files;
+     const mappedActive=normalized.remap.get(data.activeFileId);
+     nextActiveId=nextWorkspace.some(item=>item.id===mappedActive)?mappedActive:(nextWorkspace[0]?.id||null);
+    }else if(Array.isArray(data.parsedData)&&data.parsedData.length){
+     validateSnapshotData(data);
+     const id=makeMultiFileId();nextWorkspace=[{id:id,name:(data.originalFileName||"subtitle")+".srt",snapshot:data}];nextActiveId=id;
+    }else{throw new Error("File cadangan bukan format SRT yang didukung.");}
+    if(!confirm("Muat cadangan ini? Proyek multi-file yang sedang terbuka akan digantikan."))return;
+    if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini sedang aktif. Impor dibatalkan.");return;}
+    multiFileWorkspace=nextWorkspace;activeMultiFileId=nextActiveId;
+    autosaveDisabled=false;
+    if(activeMultiFileId)loadMultiFile(activeMultiFileId,true);
+    persistAppState(false);renderMultiFileList();showAutosaveStatus("Cadangan multi-file berhasil dimuat."+(skippedFiles?" "+skippedFiles+" entri file tidak valid dilewati.":""));
+    alert("Berhasil memulihkan "+multiFileWorkspace.length+" file SRT."+(skippedFiles?" ("+skippedFiles+" entri tidak valid dilewati).":"."));
+   }catch(error){alert("Cadangan tidak dapat dimuat: "+error.message);}
+   finally{finishImport();}
+  };
+  reader.readAsText(file);
+ }catch(error){finishImport();alert("File cadangan gagal dibaca: "+(error.message||error));}
 }
 
 
