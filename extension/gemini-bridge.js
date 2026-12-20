@@ -371,10 +371,10 @@
     return extractCompleteJsonArray(text) || text;
   }
 
-  async function waitForSendAccepted(editor, prompt, previous, timeoutMs=12000) {
+  async function waitForSendAccepted(editor, prompt, previous, expectedPath=location.pathname, timeoutMs=12000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (location.pathname !== location.pathname) return false;
+      if (location.pathname !== expectedPath) return false;
       // These are independent signals that the single click was consumed:
       // Gemini began generating, the editor was cleared/replaced, or a new
       // response appeared. Never click Send a second time when state is unclear.
@@ -485,8 +485,9 @@
       }
       const send = findSendButton(editor);
       if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan. Tidak ada tombol lain di halaman yang diklik.");
+      const sendPath = location.pathname;
       send.click();
-      const accepted = await waitForSendAccepted(editor,prompt,previous);
+      const accepted = await waitForSendAccepted(editor,prompt,previous,sendPath);
       if (!accepted) {
         throw new Error("[send_state_unknown] Tombol Kirim diklik satu kali, tetapi tidak ada bukti editor dikosongkan/diganti atau Gemini mulai merespons. Prompt tidak diklik ulang otomatis untuk menghindari duplikasi; periksa percakapan Gemini.");
       }
