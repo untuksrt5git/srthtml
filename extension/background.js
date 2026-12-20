@@ -264,6 +264,7 @@ async function savePendingResult(message) {
       const index = pending.findIndex(item => item.taskId === message.taskId);
       const entry = {
         taskId:message.taskId,
+        resultId:typeof message.resultId === "string" && message.resultId ? message.resultId : createResultId(),
         returnTabId:Number.isInteger(message.returnTabId) ? message.returnTabId : null,
         result:typeof message.result === "string" ? message.result : null,
         error:typeof message.error === "string" ? message.error : null,
@@ -405,9 +406,12 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   void withPendingResultsWriteLock(async () => {
     const stored = await chrome.storage.local.get(PENDING_RESULTS_KEY);
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
-    const owned = pending.some(item => item.taskId === message.taskId && item.returnTabId === sender.tab.id);
+    const matchesAck = item => item.taskId === message.taskId &&
+      item.returnTabId === sender.tab.id &&
+      (message.resultId ? item.resultId === message.resultId : !item.resultId);
+    const owned = pending.some(matchesAck);
     if (!owned) return;
-    const remaining = pending.filter(item => item.taskId !== message.taskId || item.returnTabId !== sender.tab.id);
+    const remaining = pending.filter(item => !matchesAck(item));
     await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
   }).catch(error => {
     console.warn("Could not acknowledge processed Gemini result", error);
