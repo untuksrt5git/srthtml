@@ -1050,14 +1050,25 @@ function applySnapshot(data){
    const source=globalBatches[task.b]?.subs[task.s];
    if(!source||!Array.isArray(task.items))return null;
    const sourceById=new Map(source.map(item=>[item.id,item]));
+   const sourceIndexById=new Map(source.map((item,index)=>[item.id,index]));
+   const hasStableActiveIdentity=preserveTaskId&&
+    typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId);
+   // The extension may still hold a result for this taskId. Never reuse that
+   // identity with a pruned, duplicated, reordered, or altered item payload.
+   if(hasStableActiveIdentity){
+    if(!task.items.length||task.items.length>source.length)return null;
+    const activeSeen=new Set();
+    let previousIndex=-1;
+    for(const item of task.items){
+     if(!item||!Number.isSafeInteger(item.id)||!sourceIndexById.has(item.id)||
+        activeSeen.has(item.id)||sourceIndexById.get(item.id)<=previousIndex)return null;
+     activeSeen.add(item.id);
+     previousIndex=sourceIndexById.get(item.id);
+    }
+   }
    const items=[];
    for(const item of task.items){
     if(!item||!Number.isSafeInteger(item.id)||!sourceById.has(item.id))continue;
-    // An active task with a persisted taskId must retain its exact original
-    // item set. The extension may still be processing or holding its result;
-    // pruning already-saved IDs would reuse the same taskId for a new payload.
-    const hasStableActiveIdentity=preserveTaskId&&
-     typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId);
     if(!hasStableActiveIdentity&&
        (savedIds.has(item.id)||failedIdSet.has(item.id)||scheduledIds.has(item.id)))continue;
     if(scheduledIds.has(item.id))continue;
@@ -1066,8 +1077,8 @@ function applySnapshot(data){
    }
    if(!items.length)return null;
    const restored={b:task.b,s:task.s,items,depth:Number.isInteger(task.depth)&&task.depth>=0?Math.min(task.depth,32):0};
-    // Preserve the active task identity so pending results match after refresh.
-    if(preserveTaskId&&typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId))restored.taskId=task.taskId;
+   // Preserve the active task identity only after its payload passed integrity checks.
+   if(hasStableActiveIdentity)restored.taskId=task.taskId;
    if(Number.isInteger(task.attempts)&&task.attempts>=0&&task.attempts<=3)restored.attempts=task.attempts;
    return restored;
   };
