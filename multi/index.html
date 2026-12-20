@@ -475,7 +475,10 @@ function dispatchAutoGeminiTask(){
  if(!task){autoGeminiMode=false;return;}
  // Persist the task identity before dispatch; reuse it after page restore.
  if(typeof task.taskId!=="string"||!/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId)){
-  task.taskId=`multi-${Date.now()}-${++autoGeminiTaskCounter}`;
+  const uniqueSuffix=typeof crypto!=="undefined"&&typeof crypto.randomUUID==="function"
+   ?crypto.randomUUID()
+   :Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+  task.taskId=`multi-${Date.now()}-${++autoGeminiTaskCounter}-${uniqueSuffix}`;
  }
  const taskId=task.taskId;
  autoGeminiInFlight=true;
