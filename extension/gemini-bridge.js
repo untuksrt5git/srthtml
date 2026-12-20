@@ -214,6 +214,43 @@
     return matchingContainers[0];
   }
 
+  function readEditorText(editor) {
+    if (!editor) return "";
+    return editor.tagName === "TEXTAREA" || editor.tagName === "INPUT"
+      ? editor.value
+      : (editor.innerText || editor.textContent || "");
+  }
+
+  function writeEditorText(editor, value) {
+    if (!editor || !editor.isConnected || !isEditorReady(editor)) return false;
+    editor.focus();
+    if (editor.tagName === "TEXTAREA" || editor.tagName === "INPUT") {
+      const prototype = editor.tagName === "TEXTAREA"
+        ? HTMLTextAreaElement.prototype
+        : HTMLInputElement.prototype;
+      const descriptor = Object.getOwnPropertyDescriptor(prototype,"value");
+      if (!descriptor?.set) return false;
+      descriptor.set.call(editor,value);
+      editor.dispatchEvent(new InputEvent("input",{
+        bubbles:true,inputType:"insertText",data:value
+      }));
+      return readEditorText(editor) === value;
+    }
+
+    // Use the editing command so the browser emits the native input event
+    // observed by framework-controlled contenteditable editors. Do not mutate
+    // textContent directly: that can change the DOM without updating app state.
+    const selection = window.getSelection();
+    if (!selection || typeof document.execCommand !== "function") return false;
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const inserted = document.execCommand("insertText",false,value);
+    selection.removeAllRanges();
+    return inserted && readEditorText(editor) === value;
+  }
+
   function isEditorReady(editor = findEditor()) {
     if (!editor || !isActuallyVisible(editor)) return false;
     if (editor.disabled || editor.readOnly || editor.getAttribute("aria-disabled") === "true") return false;
@@ -469,18 +506,10 @@
         throw new Error("Editor pesan Gemini belum terlihat atau belum siap menerima input.");
       }
       const prompt = task.prompt + "\n\nDATA JSON (" + task.items.length + " dialog):\n" + JSON.stringify(task.items,null,2);
-      editor.focus();
-      if (editor.tagName === "TEXTAREA") {
-        const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set;
-        setter.call(editor,prompt);
-        editor.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:prompt}));
-      } else {
-        editor.textContent = prompt;
-        editor.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:prompt}));
-      }
+      const inserted = writeEditorText(editor,prompt);
       await sleep(700);
-      const currentEditorText = editor.tagName === "TEXTAREA" ? editor.value : editor.textContent;
-      if (!isEditorReady(editor) || currentEditorText !== prompt) {
+      const currentEditorText = readEditorText(editor);
+      if (!inserted || !isEditorReady(editor) || currentEditorText !== prompt) {
         throw new Error("Kolom pesan berubah atau tidak lagi memuat prompt tugas ini. Pengiriman dibatalkan untuk mencegah prompt salah terkirim.");
       }
       const send = findSendButton(editor);
