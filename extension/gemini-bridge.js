@@ -19,32 +19,44 @@
   });
 
   function findEditor() {
-    const selectors = [
-      'rich-textarea [contenteditable="true"]',
-      '[contenteditable="true"][role="textbox"]',
-      'textarea'
+    // Prioritaskan editor composer Gemini, lalu textbox contenteditable,
+    // dan terakhir textarea/input biasa. Jangan memilih kandidat tersembunyi,
+    // read-only, searchbox, atau memilih secara arbitrer saat ada duplikasi.
+    const selectorGroups = [
+      ['rich-textarea [contenteditable="true"]'],
+      ['[contenteditable="true"][role="textbox"]'],
+      ['textarea', 'input:not([type="search"]):not([type="hidden"])']
     ];
-    const candidates = [];
-    for (const selector of selectors) {
-      for (const element of document.querySelectorAll(selector)) {
-        if (!candidates.includes(element)) candidates.push(element);
+
+    for (const selectors of selectorGroups) {
+      const candidates = [];
+      for (const selector of selectors) {
+        for (const element of document.querySelectorAll(selector)) {
+          if (candidates.includes(element)) continue;
+          if (!isActuallyVisible(element)) continue;
+          if (element.disabled || element.readOnly) continue;
+          if (element.getAttribute("aria-disabled") === "true") continue;
+          if (element.getAttribute("aria-readonly") === "true") continue;
+          if (element.getAttribute("role") === "searchbox") continue;
+          if (element.matches('input[type="search"], input[type="hidden"]')) continue;
+          if (element.hasAttribute("contenteditable") &&
+              element.getAttribute("contenteditable") === "false") continue;
+          candidates.push(element);
+        }
       }
+
+      if (candidates.length === 1) return candidates[0];
+      // Dua kandidat setara berarti editor aktif tidak dapat dipastikan.
+      if (candidates.length > 1) return null;
     }
-    const ready = candidates.find(element =>
-      isActuallyVisible(element) &&
-      !element.disabled &&
-      !element.readOnly &&
-      element.getAttribute("aria-disabled") !== "true" &&
-      !(element.hasAttribute("contenteditable") && element.getAttribute("contenteditable") === "false")
-    );
-    return ready || candidates.find(isActuallyVisible) || candidates[0] || null;
+    return null;
   }
 
   function findSendButton(editor) {
     if (!editor || !editor.isConnected) return null;
 
-    // Cari tombol hanya di form editor atau kontainer terdekat yang juga
-    // memuat editor. Jangan pernah memilih tombol Send/Kirim global di halaman.
+    // Periksa kontainer dari yang paling dekat. Hanya terima satu tombol
+    // Kirim yang terlihat dan aktif pada lingkup terdekat yang memuat editor.
     const scopes = [];
     const form = editor.closest("form");
     if (form) scopes.push(form);
@@ -61,10 +73,11 @@
           button.getAttribute("data-tooltip") || "",
           button.getAttribute("title") || "",
           button.innerText || ""
-        ].join(" ").replace(/\\s+/g, " ").trim();
+        ].join(" ").replace(/\s+/g, " ").trim();
         return /^(send|send message|kirim|kirim pesan)$/i.test(labels);
       });
-      if (candidates.length) return candidates[0];
+      if (candidates.length === 1) return candidates[0];
+      if (candidates.length > 1) return null;
     }
     return null;
   }
