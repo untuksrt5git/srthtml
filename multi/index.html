@@ -245,7 +245,11 @@ const AUTO_PROCESSED_TASKS_KEY="srt_multi_processed_gemini_task_ids_v1";
 let autoGeminiProcessedTaskIds=[];
 try {
  const savedProcessed=JSON.parse(localStorage.getItem(AUTO_PROCESSED_TASKS_KEY)||"[]");
- if(Array.isArray(savedProcessed))autoGeminiProcessedTaskIds=savedProcessed.filter(id=>typeof id==="string").slice(-100);
+ if(Array.isArray(savedProcessed))autoGeminiProcessedTaskIds=savedProcessed.filter(item=>
+  typeof item==="string" ||
+  (item&&typeof item==="object"&&!Array.isArray(item)&&typeof item.taskId==="string"&&
+   (item.resultId===null||typeof item.resultId==="string"))
+ ).slice(-100);
 } catch (_) {}
 let multiFileWorkspace=[];
 let activeMultiFileId=null;
@@ -363,6 +367,23 @@ function splitAdaptiveTask(task,reason){
  return true;
 }
 
+function isGeminiPolicyRefusalResponse(value){
+ const raw=String(value||"").trim();
+ if(!raw)return false;
+ const candidate=normalizeJSONText(raw);
+ try{if(Array.isArray(JSON.parse(candidate)))return false;}catch(_){}
+ return /(?:\b(?:saya|aku)\s+(?:tidak dapat|tidak bisa|tak dapat|tidak diizinkan|nggak bisa)\b|\b(?:permintaan|konten|materi)\s+(?:ini\s+)?(?:melanggar|bertentangan dengan)\s+(?:kebijakan|pedoman)|\b(?:i(?:'m| am) unable to|i cannot|i can't|i can’t|i’m unable to|i'm not able to)\s+(?:help with|assist with|fulfill|comply with|provide|generate|process|translate)|\b(?:against|violates)\s+(?:the\s+)?(?:content )?policy|\bpolicy\s+(?:does not allow|prevents me)|\bI can’t help with that request)/i.test(raw) &&
+  /(?:seksual|eksplisit|dewasa|pornograf|intim|nudity|sexual|explicit|adult content|policy|kebijakan|pedoman|permintaan|request|content|konten)/i.test(raw);
+}
+function pauseAdaptiveQueueForGeminiRefusal(reason){
+ autoGeminiMode=false;
+ multiFileAutoMode=false;
+ adaptiveQueue.paused=true;
+ if(autoDispatchTimer!==null){clearTimeout(autoDispatchTimer);autoDispatchTimer=null;}
+ setAdaptiveStatus("Antrean dijeda karena Gemini menolak permintaan. Tugas aktif dipertahankan dan tidak di-split atau dikirim ulang otomatis. Periksa prompt/dialog lalu lanjutkan secara manual. Detail: "+reason,true);
+ persistAppState(false);
+}
+
 function processAdaptiveResponse(){
  const task=adaptiveQueue.current;
  if(!task){alert("Tidak ada tugas aktif.");return;}
@@ -370,10 +391,8 @@ function processAdaptiveResponse(){
  if(!target){adaptiveQueue.paused=true;setAdaptiveStatus("Sub-batch sumber tugas tidak ditemukan. Antrean dijeda.",true);return;}
  const raw=document.getElementById("currentTranslatedInput").value.trim();
  if(!raw){adaptiveQueue.paused=true;setAdaptiveStatus("Respons Gemini kosong. Antrean dijeda dan tugas tetap tersimpan.",true);persistAppState(false);return;}
- if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(raw)){
-  const split=splitAdaptiveTask(task,"Gemini menolak prompt karena terdeteksi konten seksual eksplisit.");
-  persistAppState(false);
-  if(split&&autoGeminiMode)scheduleAutoGeminiNext();
+ if(isGeminiPolicyRefusalResponse(raw)){
+  pauseAdaptiveQueueForGeminiRefusal("respons penolakan terdeteksi pada hasil manual.");
   return;
  }
  const batchSelector=document.getElementById("batchSelector");
@@ -409,7 +428,7 @@ function processAdaptiveResponse(){
      adaptiveQueue.paused=true;
      setAdaptiveStatus(`${incoming.length} hasil valid disimpan, tetapi ID ${missing.map(x=>x.id).join(", ")} tetap tidak dijawab setelah 3 percobaan. Antrean dijeda agar tidak mengulang tanpa batas.`,true);
     }else{
-     setAdaptiveStatus(`${incoming.length} hasil valid disimpan. ${missing.length} dialog yang hilang (ID ${missing.map(x=>x.id).join(", ")}) akan dicoba ulang otomatis (${attempts}/3).`);
+     setAdaptiveStatus(`${incoming.length} hasil valid disimpan. ${missing.length} dialog yang hilang (ID ${missing.map(x=>x.id).join(", ")}) akan dicoba ulang otomatis (${attempts}/3).`);\n     if(autoGeminiMode&&!adaptiveQueue.paused)scheduleAutoGeminiNext();
     }
     return;
    }
@@ -476,10 +495,10 @@ function dispatchAutoGeminiTask(){
  if(!task){autoGeminiMode=false;return;}
  // A processed receipt can survive a crash between saving translated data and
  // clearing the active queue entry. Never submit that completed payload again.
- if(typeof task.taskId==="string"&&autoGeminiProcessedTaskIds.includes(task.taskId)){
+ if(typeof task.taskId==="string"&&getProcessedAutoGeminiReceipt(task.taskId)){
   const saved=getSavedTranslationMap();
   if(task.items.length&&task.items.every(item=>saved.has(item.id))){
-   acknowledgeAutoGeminiResult(task.taskId);
+   acknowledgeAutoGeminiResult(task.taskId,typeof getProcessedAutoGeminiReceipt(task.taskId)==="object"?getProcessedAutoGeminiReceipt(task.taskId).resultId:null);
    adaptiveQueue.current=null;
    advanceAdaptiveQueue();
    persistAppState(false);
@@ -586,6 +605,12 @@ function acknowledgeAutoGeminiResult(taskId,resultId){
  window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId,resultId:resultId||null},"*");
 }
 
+function getProcessedAutoGeminiReceipt(taskId){
+ return autoGeminiProcessedTaskIds.find(item=>
+  (typeof item==="string"&&item===taskId) ||
+  (item&&typeof item==="object"&&item.taskId===taskId)
+ )||null;
+}
 function hasProcessedAutoGeminiResult(taskId,resultId){
  return autoGeminiProcessedTaskIds.some(item=>{
   if(typeof item==="string")return item===taskId&&!resultId; // legacy receipt only matches legacy results
@@ -617,22 +642,8 @@ function handleAutoGeminiResult(d){
   autoGeminiStartedTaskId=null;
   if(d.error){
    if(String(d.error).startsWith("[gemini_refusal]")){
-    const task=adaptiveQueue.current;
-    if(task&&task.items.length>1){
-     const split=splitAdaptiveTask(task,d.error);
-     if(split){setAdaptiveStatus("Gemini menolak batch. Sub-batch diperkecil otomatis; antrean tetap berjalan. "+adaptiveTaskSummary(),true);persistAppState(false);scheduleAutoGeminiNext();return;}
-    }
-    if(task&&task.items.length===1){
-     const failedId=task.items[0].id;
-     adaptiveQueue.failedIds=Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[];
-     if(!adaptiveQueue.failedIds.includes(failedId))adaptiveQueue.failedIds.push(failedId);
-     adaptiveQueue.current=null;
-     setAdaptiveStatus("Gemini tetap menolak dialog tunggal ID "+failedId+". ID ditandai gagal dan antrean berlanjut ke tugas berikutnya.",true);
-     persistAppState(false);
-     advanceAdaptiveQueue();
-     scheduleAutoGeminiNext();
-     return;
-    }
+    pauseAdaptiveQueueForGeminiRefusal(d.error);
+    return;
    }
    autoGeminiMode=false;
    multiFileAutoMode=false;
@@ -649,8 +660,12 @@ function handleAutoGeminiResult(d){
    persistAppState(false);
    return;
   }
-  if(/(?:saya tidak dapat|i(?:\x27m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(d.result)){
+  if(isGeminiPolicyRefusalResponse(d.result)){
    document.getElementById("currentTranslatedInput").value=d.result;
+   pauseAdaptiveQueueForGeminiRefusal("isi respons Gemini dikenali sebagai penolakan kebijakan.");
+   return;
+  }
+  document.getElementById("currentTranslatedInput").value=d.result;
    const task=adaptiveQueue.current;
    if(task&&task.items.length>1){
     const split=splitAdaptiveTask(task,"Gemini menolak prompt karena terdeteksi konten seksual eksplisit.");
@@ -707,7 +722,7 @@ function handleAutoGeminiResult(d){
      autoGeminiMode=false;
      multiFileAutoMode=false;
      adaptiveQueue.paused=true;
-     setAdaptiveStatus("Hasil sudah diproses, tetapi tanda penerimaan tidak dapat disimpan. Hasil tetap berada di antrean ekstensi untuk pemulihan.",true);
+     setAdaptiveStatus("Hasil sudah diproses, tetapi receipt tidak dapat disimpan ke localStorage (kemungkinan kuota browser penuh). ACK ditahan; kosongkan ruang atau ekspor cadangan sebelum mencoba lagi.",true);
     }
    }
   }
@@ -1743,6 +1758,7 @@ const MAX_BACKUP_FILES=100;
 const MAX_BACKUP_DIALOGS=100000;
 const MAX_BACKUP_SUBTITLE_CHARS=20000;
 const MAX_BACKUP_NAME_CHARS=255;
+const MAX_BACKUP_TEXT_CHARS=20*1024*1024;
 function validateSnapshotData(snapshot){
  if(!snapshot||!Array.isArray(snapshot.parsedData)||!snapshot.parsedData.length)throw new Error("Cadangan tidak berisi data SRT yang valid.");
  if(snapshot.parsedData.length>MAX_BACKUP_DIALOGS)throw new Error("Cadangan melebihi batas 100.000 dialog per file.");
@@ -1763,7 +1779,7 @@ function validateSnapshotData(snapshot){
  if(typeof storage!=="object"||Array.isArray(storage))throw new Error("Penyimpanan terjemahan di dalam cadangan tidak valid.");
  const batches=buildBatches(snapshot.parsedData,batchSize,subSize,snapshot.batchSubSizes||null);
  for(const [key,value] of Object.entries(storage)){
-  if(!/^\\d+_\\d+$/.test(key)||typeof value!=="string"||!value.trim())throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
+  if(!/^\d+_\d+$/.test(key)||typeof value!=="string"||!value.trim())throw new Error("Entri penyimpanan terjemahan di dalam cadangan tidak valid.");
   const [batchIndex,subIndex]=key.split("_").map(Number);
   const expected=batches[batchIndex]?.subs[subIndex];
   if(!expected)throw new Error("Penyimpanan terjemahan merujuk ke Batch/Sub-Batch yang tidak ada: "+key+".");
@@ -1916,7 +1932,7 @@ async function processMultiSRTInternal(){
  const batchSize=Number(document.getElementById("batchSize").value);
  if(!Number.isInteger(batchSize)||batchSize<1||batchSize>600){alert("Ukuran Batch Utama harus berupa angka 1 sampai 600.");return;}
  autosaveDisabled=false;persistAppState(false);
- const added=[],errors=[],candidates=[];
+ const added=[],errors=[],candidates=[],seenNames=new Set(multiFileWorkspace.map(item=>String(item.name||"").trim().toLocaleLowerCase()));
  for(const file of files){
   if(!/\.srt$/i.test(file.name)){errors.push(file.name+": bukan file SRT.");continue;}
   try{
@@ -2140,7 +2156,7 @@ function restoreAutosave(){
 function deleteAutosave(){
  if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Jeda dan selesaikan tugas Gemini terlebih dahulu sebelum menghapus autosave.");return;}
  if(!confirm("Hapus autosave multi-file dari browser ini? File dan progres yang sedang terbuka tetap tampil, tetapi tidak lagi disimpan otomatis."))return;
- clearTimeout(autosaveTimer);
+ clearTimeout(autosaveTimer);autosaveTimer=null;
  try{localStorage.removeItem(AUTOSAVE_KEY);autosaveDisabled=true;showAutosaveStatus("Autosave multi-file dihapus. Ekspor cadangan sebelum menutup halaman.");}
  catch(error){showAutosaveStatus("Gagal menghapus autosave: "+error.message,true);}
 }
@@ -2168,7 +2184,6 @@ function exportBackupJSON(){
  showAutosaveStatus("Cadangan seluruh file berhasil dibuat.");
 }
 const MAX_BACKUP_FILE_BYTES=20*1024*1024;
-const MAX_BACKUP_TEXT_CHARS=20*1024*1024;
 let backupImportInProgress=false;
 function importBackupJSON(file){
  if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini masih aktif. Jeda dan selesaikan tugas terlebih dahulu sebelum memuat cadangan.");return;}
