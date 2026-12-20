@@ -239,6 +239,7 @@ let autoGeminiMode=false;
 let autoDispatchTimer=null;
 let autoGeminiInFlight=false;
 let autoGeminiActiveTaskId=null;
+let autoGeminiDiscardTaskId=null;
 let autoGeminiTaskCounter=0;
 let multiFileWorkspace=[];
 let activeMultiFileId=null;
@@ -451,6 +452,7 @@ function handleAutoGeminiMessage(event){
  if(event.source!==window||event.data?.source!=="srt-gemini-extension")return;
  const d=event.data;
  if(d.type==="SRT_AUTO_ACK"){
+  if(autoGeminiDiscardTaskId&&(d.taskId===autoGeminiDiscardTaskId||!d.taskId))return;
   if((d.taskId&&d.taskId!==autoGeminiActiveTaskId)||(!d.taskId&&!autoGeminiInFlight))return;
   const status=document.getElementById("extensionStatus");
   if(d.ok){if(status)status.textContent="Status ekstensi: terhubung ke tab Gemini.";}
@@ -465,8 +467,13 @@ function handleAutoGeminiMessage(event){
   }
   return;
  }
- if(d.type==="SRT_AUTO_STATUS"){if(!autoGeminiInFlight)return;setAdaptiveStatus("Gemini: "+d.message);return;}
+ if(d.type==="SRT_AUTO_STATUS"){if(!autoGeminiInFlight||autoGeminiDiscardTaskId)return;setAdaptiveStatus("Gemini: "+d.message);return;}
  if(d.type==="SRT_AUTO_RESULT"){
+  if(autoGeminiDiscardTaskId&&(d.taskId===autoGeminiDiscardTaskId||!d.taskId)){
+   autoGeminiDiscardTaskId=null;autoGeminiInFlight=false;autoGeminiActiveTaskId=null;
+   if(autoGeminiMode&&!adaptiveQueue.paused)scheduleAutoGeminiNext();
+   return;
+  }
   // Terima ekstensi lama tanpa taskId hanya bila satu tugas sedang menunggu.
   // Respons lama/duplikat diabaikan setelah kunci tugas dilepas.
   if(d.taskId ? d.taskId!==autoGeminiActiveTaskId : !autoGeminiInFlight)return;
@@ -1727,7 +1734,7 @@ function deleteAutosave(){
 function resetProject(skipConfirm=false){
  if(!skipConfirm&&!confirm("Reset proyek multi-file? Semua file dan progres terjemahan dalam proyek ini akan dihapus dari browser."))return;
  clearTimeout(autosaveTimer);clearTimeout(autoDispatchTimer);autosaveTimer=null;autoDispatchTimer=null;
- autoGeminiMode=false;multiFileAutoMode=false;autoGeminiInFlight=false;autoGeminiActiveTaskId=null;autosaveDisabled=false;multiFileWorkspace=[];activeMultiFileId=null;
+ autoGeminiMode=false;multiFileAutoMode=false;autoGeminiDiscardTaskId=autoGeminiInFlight?(autoGeminiActiveTaskId||"__legacy__"):null;autosaveDisabled=false;multiFileWorkspace=[];activeMultiFileId=null;
  adaptiveQueue={tasks:[],current:null,paused:false,message:""};
  globalParsedData=[];globalBatches=[];originalFileName="subtitle";translationStorage={};
  try{localStorage.removeItem(AUTOSAVE_KEY);}catch(error){}
