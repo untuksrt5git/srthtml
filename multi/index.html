@@ -2068,6 +2068,36 @@ function startAutoGeminiAll(){
  setAdaptiveStatus("Mode otomatis semua file aktif. File diproses satu per satu sesuai urutan daftar.");
  dispatchAutoGeminiTask();
 }
+function retryFailedDialogsCurrentFile(){
+ if(autoGeminiMode||autoGeminiInFlight||adaptiveQueue.current||adaptiveQueue.tasks.length){
+  alert("Selesaikan atau jeda antrean yang sedang ada sebelum mengulang dialog gagal.");
+  return;
+ }
+ if(!globalParsedData.length){alert("Pilih file SRT terlebih dahulu.");return;}
+ const saved=getSavedTranslationMap();
+ const validIds=new Set(globalParsedData.map(item=>item.id));
+ const failedIds=new Set((Array.isArray(adaptiveQueue.failedIds)?adaptiveQueue.failedIds:[])
+  .filter(id=>Number.isSafeInteger(id)&&validIds.has(id)&&!saved.has(id)));
+ if(!failedIds.size){
+  setAdaptiveStatus("Tidak ada dialog gagal yang perlu diulang pada file aktif.");
+  return;
+ }
+ const tasks=[];
+ globalBatches.forEach((batch,b)=>batch.subs.forEach((sub,s)=>{
+  const items=sub.filter(item=>failedIds.has(item.id)&&!saved.has(item.id))
+   .map(item=>({id:item.id,text:item.text}));
+  if(items.length)tasks.push({b,s,items,depth:0});
+ }));
+ if(!tasks.length){
+  setAdaptiveStatus("Penanda gagal tidak cocok dengan struktur Batch saat ini. Bangun ulang antrean dari dialog yang belum tersimpan.",true);
+  return;
+ }
+ adaptiveQueue={tasks,current:null,paused:false,message:"",scope:"failed",failedIds:[]};
+ autoGeminiMode=true;
+ multiFileAutoMode=false;
+ setAdaptiveStatus("Mengulang "+failedIds.size+" dialog gagal pada file aktif. "+adaptiveTaskSummary());
+ dispatchAutoGeminiTask();
+}
 function pauseAdaptiveQueue(){
  multiFileAutoMode=false;autoGeminiMode=false;
  if(!autoGeminiInFlight)clearAutoGeminiTimers();
