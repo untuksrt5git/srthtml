@@ -552,7 +552,8 @@
       safePayload = {
         error:"[result_too_large] Hasil Gemini melebihi batas aman 2 MiB dan tidak diteruskan ke penyimpanan. Kurangi jumlah dialog per Sub-Batch, lalu jalankan ulang tugas setelah memeriksa percakapan Gemini.",
         status:"failed",
-        returnTabId:payload.returnTabId
+        returnTabId:payload.returnTabId,
+        resultId:safePayload.resultId
       };
     }
     const message = {type:"SRT_GEMINI_FINISHED",...safePayload,taskId:taskId||null};
