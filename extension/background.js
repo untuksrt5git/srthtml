@@ -484,7 +484,11 @@ chrome.runtime.onMessage.addListener((message, sender) => {
     await chrome.storage.local.set({[PENDING_RESULTS_KEY]:remaining});
     if (active?.taskId === message.taskId && active.phase === "terminal" &&
         message.resultId && active.resultId === message.resultId) {
-      await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
+      try {
+        await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
+      } catch (error) {
+        console.warn("Could not clear acknowledged terminal marker",error);
+      }
     }
     const waiter = pendingResultAckWaiters.get(pendingResultDeliveryKey(sender.tab.id,{taskId:message.taskId,resultId:message.resultId}));
     if (waiter) waiter.finish(true);
