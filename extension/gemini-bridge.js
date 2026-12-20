@@ -306,6 +306,11 @@
     return extractCompleteJsonArray(text) !== null;
   }
 
+  // Kenali penolakan kebijakan sebagai jawaban terminal, bukan menunggu JSON sampai timeout.
+  function isGeminiPolicyRefusal(text) {
+    return /(?:saya tidak dapat|i(?:'m| am) unable to)\s+(?:menerjemahkan|memproses|translate|process)[\s\S]{0,240}(?:konten seksual eksplisit|sexual(?:ly)? explicit content)/i.test(String(text || ""));
+  }
+
   function normalizeAnswerText(text) {
     // JSON fences and surrounding prose are tolerated; otherwise keep raw text.
     return extractCompleteJsonArray(text) || text;
@@ -329,7 +334,7 @@
         // Terima jawaban yang stabil setelah tombol stop hilang.
         // Jika isi sudah berupa JSON array lengkap dan valid, jangan tertahan
         // hanya karena indikator/tombol Gemini salah terbaca masih generating.
-        if (stable >= 3 && (!generating || looksLikeCompleteJsonArray(text))) return text;
+        if (stable >= 3 && (isGeminiPolicyRefusal(text) || !generating || looksLikeCompleteJsonArray(text))) return text;
       }
     }
     const latest = readLastAnswer();
@@ -392,6 +397,14 @@
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
       const rawResult = await waitForAnswer(previous,240000,signInState);
+      if (isGeminiPolicyRefusal(rawResult)) {
+        sendFinished({
+          error:"[gemini_refusal] Gemini menolak memproses prompt karena terdeteksi konten seksual eksplisit.",
+          status:"blocked",
+          returnTabId:task.returnTabId
+        },taskId);
+        return;
+      }
       const result = normalizeAnswerText(rawResult);
       sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
     } catch (error) {
