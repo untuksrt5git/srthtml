@@ -562,7 +562,7 @@
     // delivery without submitting the prompt to Gemini a second time.
     if (taskId) runtimeState.pendingFinishedByTask.set(taskId,{payload:safePayload,recordCompleted});
     await new Promise((resolve,reject) => {
-      chrome.runtime.sendMessage(message,() => {
+      chrome.runtime.sendMessage(message,(response) => {
         const error = chrome.runtime.lastError;
         if (error) {
           reject(new Error("Background tidak menerima hasil Gemini: " + error.message));
