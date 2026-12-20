@@ -1774,7 +1774,8 @@ function getSnapshotSavedMap(snapshot){
  const saved=new Map();
  if(!snapshot||!Array.isArray(snapshot.parsedData))return saved;
  const size=Number(snapshot.batchSize)||60;
- const batches=buildBatches(snapshot.parsedData,size,0,snapshot.batchSubSizes||null);
+ const legacySubSize=Number(snapshot.subBatchSize)||0;
+  const batches=buildBatches(snapshot.parsedData,size,legacySubSize,snapshot.batchSubSizes||null);
  const storage=snapshot.translationStorage||{};
  batches.forEach((batch,b)=>batch.subs.forEach((sub,s)=>{
   const raw=storage[b+"_"+s];
