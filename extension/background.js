@@ -12,6 +12,13 @@ let lastRequestingAppTabId = null;
 let pendingResultsWriteQueue = Promise.resolve();
 const pendingResultDeliveries = new Map();
 const activeGeminiTasks = new Map();
+// First terminal event wins for the lifetime of this service-worker instance.
+const committedTerminalTaskIds = new Set();
+function createResultId() {
+  return typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : "result-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+}
 
 function withPendingResultsWriteLock(work) {
   const operation = pendingResultsWriteQueue.then(work, work);
@@ -25,7 +32,7 @@ function deliverPendingEntry(tabId, item) {
   const active = pendingResultDeliveries.get(key);
   if (active) return active;
   const operation = deliverToAppTab(tabId, {
-    type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,result:item.result,error:item.error
+    type:"SRT_AUTOMATION_RESULT",taskId:item.taskId,resultId:item.resultId,result:item.result,error:item.error
   }).finally(() => {
     if (pendingResultDeliveries.get(key) === operation) pendingResultDeliveries.delete(key);
   });
@@ -283,6 +290,63 @@ async function savePendingResult(message) {
   }
 }
 
+// Serialize the complete terminal decision, pending-result write, and active-marker
+// transition. The first valid terminal event wins; later completion/interruption
+// events cannot replace it by taskId.
+async function commitTerminalResult(message) {
+  if (!message?.taskId) return {accepted:false,saved:false,entry:null};
+  return withPendingResultsWriteLock(async () => {
+    if (committedTerminalTaskIds.has(message.taskId)) return {accepted:false,saved:false,entry:null};
+    const stored = await chrome.storage.local.get([ACTIVE_TASK_STORAGE_KEY,PENDING_RESULTS_KEY]);
+    const active = stored?.[ACTIVE_TASK_STORAGE_KEY];
+    const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
+    const existing = pending.find(item => item.taskId === message.taskId);
+    if (existing) {
+      committedTerminalTaskIds.add(message.taskId);
+      return {accepted:false,saved:true,entry:existing};
+    }
+    if (!active || active.taskId !== message.taskId || active.phase === "terminal") {
+      return {accepted:false,saved:false,entry:null};
+    }
+    const entry = {
+      taskId:message.taskId,
+      resultId:typeof message.resultId === "string" && message.resultId ? message.resultId : createResultId(),
+      returnTabId:Number.isInteger(message.returnTabId) ? message.returnTabId :
+        (Number.isInteger(active.returnTabId) ? active.returnTabId : null),
+      result:typeof message.result === "string" ? message.result : null,
+      error:typeof message.error === "string" ? message.error : null,
+      savedAt:Date.now()
+    };
+    committedTerminalTaskIds.add(message.taskId);
+    const next = pending.concat(entry);
+    try {
+      if (getUtf8ByteLength(JSON.stringify(entry)) > MAX_PENDING_RESULT_BYTES ||
+          getUtf8ByteLength(JSON.stringify(next)) > MAX_PENDING_RESULTS_BYTES) {
+        throw new Error("Pending Gemini result exceeds the configured storage budget.");
+      }
+      // Store the terminal claim and result together before clearing the active marker.
+      await chrome.storage.local.set({
+        [PENDING_RESULTS_KEY]:next,
+        [ACTIVE_TASK_STORAGE_KEY]:{...active,phase:"terminal",resultId:entry.resultId}
+      });
+      await chrome.storage.local.remove(ACTIVE_TASK_STORAGE_KEY);
+      return {accepted:true,saved:true,entry};
+    } catch (error) {
+      console.warn("Could not persist terminal Gemini result", error);
+      // Preserve a small durable terminal claim where possible, so a later
+      // competing terminal event cannot overwrite the first one after restart.
+      try {
+        await chrome.storage.local.set({
+          [ACTIVE_TASK_STORAGE_KEY]:{...active,phase:"terminal",resultId:entry.resultId}
+        });
+      } catch (markerError) {
+        console.warn("Could not persist terminal task claim", markerError);
+      }
+      return {accepted:true,saved:false,entry};
+    }
+  });
+}
+
 async function deliverPendingResults(tabId) {
   if (!Number.isInteger(tabId)) return;
   try {
@@ -362,20 +426,16 @@ chrome.runtime.onMessage.addListener((message) => {
     if (active.taskId === message.taskId) activeGeminiTasks.delete(tabId);
   }
   void (async () => {
-    // The durable active marker is the authority for accepting a completion.
-    // If a tab-interruption handler already saved/cleared this task, a late
-    // FINISHED message must not overwrite that terminal interruption result.
-    const markedCompleted = await markPersistedActiveTaskCompleted(message.taskId);
-    if (!markedCompleted) {
-      console.warn("Ignoring stale Gemini completion without a matching active task", message.taskId);
+    const terminal = await commitTerminalResult(message);
+    if (!terminal.accepted) {
+      console.warn("Ignoring duplicate/stale Gemini completion", message.taskId);
       return;
     }
-    const saved = await savePendingResult(message);
-    const tabId = await getRequestingAppTabId(message);
-    if (saved) await clearPersistedActiveTask(message.taskId);
+    const tabId = Number.isInteger(terminal.entry.returnTabId)
+      ? terminal.entry.returnTabId : await getRequestingAppTabId(message);
     if (Number.isInteger(tabId)) {
-      if (saved) await deliverPendingResults(tabId);
-      else if (await deliverPendingEntry(tabId,message)) await clearPersistedActiveTask(message.taskId);
+      if (terminal.saved) await deliverPendingResults(tabId);
+      else await deliverPendingEntry(tabId,terminal.entry);
     }
   })().catch(error => {
     console.warn("Could not finalize Gemini task result", message.taskId, error);
@@ -400,11 +460,12 @@ async function reportInterruptedGeminiTask(tabId, reason) {
     error:"[gemini_tab_interrupted] " + reason + " Tugas tidak dikirim ulang otomatis; periksa percakapan Gemini sebelum melanjutkan.",
     status:"interrupted"
   };
-  const saved = await savePendingResult(message);
-  if (saved) await clearPersistedActiveTask(active.taskId);
-  if (Number.isInteger(active.returnTabId)) {
-    if (saved) await deliverPendingResults(active.returnTabId);
-    else if (await deliverPendingEntry(active.returnTabId,message)) await clearPersistedActiveTask(active.taskId);
+  const terminal = await commitTerminalResult(message);
+  if (!terminal.accepted) return;
+  const targetTabId = Number.isInteger(terminal.entry.returnTabId) ? terminal.entry.returnTabId : active.returnTabId;
+  if (Number.isInteger(targetTabId)) {
+    if (terminal.saved) await deliverPendingResults(targetTabId);
+    else await deliverPendingEntry(targetTabId,terminal.entry);
   }
 }
 
