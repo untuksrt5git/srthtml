@@ -11,14 +11,21 @@
     (window.__SRT_GEMINI_BRIDGE_RUNTIME__ = {
       busy:false,
       activeTaskId:null,
-      completedTaskIds:new Set()
+      completedTaskIds:new Set(),
+      pendingFinishedByTask:new Map()
     });
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const MAX_GEMINI_RESULT_BYTES = 2 * 1024 * 1024;
   const getUtf8ByteLength = value => new TextEncoder().encode(String(value)).byteLength;
-  const status = (message,returnTabId) => chrome.runtime.sendMessage({
-    type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:runtimeState.activeTaskId
-  });
+  const status = (message,returnTabId) => {
+    chrome.runtime.sendMessage({
+      type:"SRT_GEMINI_PROGRESS",message,returnTabId,taskId:runtimeState.activeTaskId
+    },() => {
+      if (chrome.runtime.lastError) {
+        console.warn("Could not deliver Gemini progress status",chrome.runtime.lastError.message);
+      }
+    });
+  };
 
   function findEditor() {
     // Prioritaskan editor composer Gemini, lalu textbox contenteditable,
@@ -519,11 +526,7 @@
     throw new Error("Waktu tunggu jawaban Gemini habis. Tidak ditemukan jawaban JSON lengkap yang stabil; kemungkinan respons masih parsial atau terpotong. Periksa tab Gemini. Tidak ada hasil parsial yang diteruskan.");
   }
 
-  function sendFinished(payload, taskId, recordCompleted=true) {
-    if (taskId && recordCompleted) {
-      runtimeState.completedTaskIds.add(taskId);
-      if (runtimeState.completedTaskIds.size > 30) runtimeState.completedTaskIds.delete(runtimeState.completedTaskIds.values().next().value);
-    }
+  async function sendFinished(payload, taskId, recordCompleted=true) {
     let safePayload = payload;
     if (typeof payload?.result === "string" &&
         getUtf8ByteLength(payload.result) > MAX_GEMINI_RESULT_BYTES) {
@@ -533,19 +536,48 @@
         returnTabId:payload.returnTabId
       };
     }
-    chrome.runtime.sendMessage({type:"SRT_GEMINI_FINISHED",...safePayload,taskId:taskId||null});
+    const message = {type:"SRT_GEMINI_FINISHED",...safePayload,taskId:taskId||null};
+    // Retain the exact terminal payload until the runtime confirms that the
+    // background listener received it. A repeated task dispatch can then retry
+    // delivery without submitting the prompt to Gemini a second time.
+    if (taskId) runtimeState.pendingFinishedByTask.set(taskId,{payload:safePayload,recordCompleted});
+    await new Promise((resolve,reject) => {
+      chrome.runtime.sendMessage(message,() => {
+        const error = chrome.runtime.lastError;
+        if (error) {
+          reject(new Error("Background tidak menerima hasil Gemini: " + error.message));
+          return;
+        }
+        resolve();
+      });
+    });
+    if (taskId) {
+      runtimeState.pendingFinishedByTask.delete(taskId);
+      if (recordCompleted) {
+        runtimeState.completedTaskIds.add(taskId);
+        if (runtimeState.completedTaskIds.size > 30) {
+          runtimeState.completedTaskIds.delete(runtimeState.completedTaskIds.values().next().value);
+        }
+      }
+    }
+    return true;
   }
 
   async function run(task) {
     const taskId = task?.taskId || null;
     if (taskId && runtimeState.completedTaskIds.has(taskId)) return;
+    if (taskId && runtimeState.pendingFinishedByTask.has(taskId)) {
+      const pending = runtimeState.pendingFinishedByTask.get(taskId);
+      await sendFinished(pending.payload,taskId,pending.recordCompleted);
+      return;
+    }
     if (runtimeState.busy) {
       // Pengiriman ulang taskId yang sama biasanya terjadi ketika ACK pertama
       // terlambat. Jangan kirim hasil [busy] untuk task aktif yang sama karena
       // itu dapat menggagalkan antrean sebelum respons aslinya tiba.
       if (taskId && taskId === runtimeState.activeTaskId) return;
       // Tugas berbeda ditolak tanpa mengganggu tugas yang sedang berjalan.
-      sendFinished({
+      await sendFinished({
         error:"[busy] Bridge Gemini sedang memproses tugas lain; permintaan ini ditolak tanpa retry otomatis.",
         status:"failed",
         returnTabId:task?.returnTabId
@@ -553,7 +585,7 @@
       return;
     }
     if (!task || !Array.isArray(task.items) || !task.items.length) {
-      sendFinished({error:"[failed] Data tugas kosong atau tidak valid.",status:"failed",returnTabId:task?.returnTabId},taskId);
+      await sendFinished({error:"[failed] Data tugas kosong atau tidak valid.",status:"failed",returnTabId:task?.returnTabId},taskId);
       return;
     }
 
@@ -610,7 +642,7 @@
       status("Pengiriman diterima. Menunggu jawaban Gemini…",task.returnTabId);
       const rawResult = await waitForAnswer(previous,240000,signInState,conversationUrl);
       if (isGeminiPolicyRefusal(rawResult)) {
-        sendFinished({
+        await sendFinished({
           error:"[gemini_refusal] Gemini menolak memproses prompt karena terdeteksi konten seksual eksplisit. Antrean dijeda; prompt tidak dipecah atau dikirim ulang otomatis.",
           status:"blocked",
           returnTabId:task.returnTabId
@@ -618,7 +650,7 @@
         return;
       }
       const result = normalizeAnswerText(rawResult);
-      sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
+      await sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
     } catch (error) {
       const message = error.message || String(error);
       const timedOut = /waktu tunggu jawaban Gemini habis/i.test(message);
@@ -626,7 +658,7 @@
         ? "[timed_out] " + message + " Tidak ada pengiriman ulang otomatis; periksa tab Gemini sebelum memutuskan pemulihan."
         : "[failed] " + message;
       status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
-      sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
+      await sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
     } finally {
       // Hanya pemilik lock aktif yang boleh melepasnya. Run lama yang
       // terlambat selesai tidak boleh membuka lock milik tugas yang lebih baru.
