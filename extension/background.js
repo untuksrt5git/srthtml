@@ -248,16 +248,16 @@ async function deliverToAppTab(tabId, payload) {
 
 async function forwardToRequestingApp(message, appMessage) {
   let tabId = await getRequestingAppTabId(message);
-  if (Number.isInteger(tabId) && await deliverToAppTab(tabId, appMessage)) return;
+  if (Number.isInteger(tabId) && await deliverToAppTab(tabId, appMessage)) return true;
 
   // Compatibility fallback for older bridge scripts. Prefer the last app tab
   // remembered for this browser session; do not silently pick an unrelated tab.
   const tabs = await chrome.tabs.query({url:APP_URL_MATCH});
   if (tabs.length === 1 && Number.isInteger(tabs[0].id)) {
-    await deliverToAppTab(tabs[0].id, appMessage);
-  } else {
-    console.warn("Gemini reply could not be routed: requesting SRT page is unknown.");
+    return await deliverToAppTab(tabs[0].id, appMessage);
   }
+  console.warn("Gemini reply could not be routed: requesting SRT page is unknown.");
+  return false;
 }
 
 async function savePendingResult(message) {
@@ -566,7 +566,25 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   void reportInterruptedGeminiTask(tabId,"Tab Gemini ditutup ketika tugas masih berjalan.");
 });
 
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "SRT_GEMINI_PROGRESS") return;
-  forwardToRequestingApp(message, {type:"SRT_AUTOMATION_STATUS",taskId:message.taskId,message:message.message});
+  if (typeof message.taskId !== "string" || !message.taskId) {
+    console.warn("Ignoring Gemini progress without task identity.");
+    sendResponse({ok:false,delivered:false,error:"Missing taskId"});
+    return;
+  }
+
+  // Keep the MV3 service worker event alive until the direct status relay has
+  // reached app-bridge.js. The status path is deliberately separate from the
+  // durable pending-result + app-ACK path used for terminal results.
+  void forwardToRequestingApp(
+    message,
+    {type:"SRT_AUTOMATION_STATUS",taskId:message.taskId,message:message.message}
+  ).then(delivered => {
+    if (sendResponse) sendResponse({ok:delivered === true,delivered:delivered === true,taskId:message.taskId});
+  }).catch(error => {
+    console.warn("Could not forward Gemini progress status",message.taskId,error);
+    if (sendResponse) sendResponse({ok:false,delivered:false,taskId:message.taskId,error:error?.message || String(error)});
+  });
+  return true;
 });
