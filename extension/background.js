@@ -4,6 +4,7 @@ const PENDING_RESULTS_KEY = "srtPendingGeminiResults";
 let lastRequestingAppTabId = null;
 let pendingResultsWriteQueue = Promise.resolve();
 const pendingResultDeliveries = new Map();
+const activeGeminiTasks = new Map();
 
 function withPendingResultsWriteLock(work) {
   const operation = pendingResultsWriteQueue.then(work, work);
@@ -101,7 +102,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (!tab || !tab.id) {
       throw new Error("Tab Gemini tidak ditemukan. Buka gemini.google.com terlebih dahulu; proses ini tidak melakukan login otomatis.");
     }
-    await sendToGeminiTab(tab.id, task, returnTabId);
+    if (activeGeminiTasks.has(tab.id)) {
+      throw new Error("Tab Gemini sudah memiliki tugas aktif yang dipantau. Tugas baru tidak dikirim agar tidak menimpa identitas tugas sebelumnya.");
+    }
+    activeGeminiTasks.set(tab.id,{taskId,returnTabId});
+    try {
+      await sendToGeminiTab(tab.id, task, returnTabId);
+    } catch (error) {
+      const active = activeGeminiTasks.get(tab.id);
+      if (active?.taskId === taskId) activeGeminiTasks.delete(tab.id);
+      throw error;
+    }
   })().catch(error => {
     const detail = error?.message || String(error);
     void forwardToRequestingApp(
@@ -235,11 +246,38 @@ chrome.runtime.onMessage.addListener((message, sender) => {
 
 chrome.runtime.onMessage.addListener((message) => {
   if (!message || message.type !== "SRT_GEMINI_FINISHED" || !message.taskId) return;
+  for (const [tabId, active] of activeGeminiTasks) {
+    if (active.taskId === message.taskId) activeGeminiTasks.delete(tabId);
+  }
   void (async () => {
     await savePendingResult(message);
     const tabId = await getRequestingAppTabId(message);
     if (Number.isInteger(tabId)) await deliverPendingResults(tabId);
   })();
+});
+
+async function reportInterruptedGeminiTask(tabId, reason) {
+  const active = activeGeminiTasks.get(tabId);
+  if (!active) return;
+  activeGeminiTasks.delete(tabId);
+  const message = {
+    taskId:active.taskId,
+    returnTabId:active.returnTabId,
+    error:"[gemini_tab_interrupted] " + reason + " Tugas tidak dikirim ulang otomatis; periksa percakapan Gemini sebelum melanjutkan.",
+    status:"interrupted"
+  };
+  await savePendingResult(message);
+  if (Number.isInteger(active.returnTabId)) await deliverPendingResults(active.returnTabId);
+}
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
+  if (changeInfo?.status === "loading") {
+    void reportInterruptedGeminiTask(tabId,"Tab Gemini dimuat ulang atau berpindah halaman ketika tugas masih berjalan.");
+  }
+});
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  void reportInterruptedGeminiTask(tabId,"Tab Gemini ditutup ketika tugas masih berjalan.");
 });
 
 chrome.runtime.onMessage.addListener((message) => {
