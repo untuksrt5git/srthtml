@@ -1911,6 +1911,8 @@ async function processMultiSRTInternal(){
  const added=[],errors=[],candidates=[],seenNames=new Set(multiFileWorkspace.map(item=>String(item.name||"").trim().toLocaleLowerCase()));
  for(const file of files){
   if(!/\.srt$/i.test(file.name)){errors.push(file.name+": bukan file SRT.");continue;}
+  const normalizedName=String(file.name||"").trim().toLowerCase();
+  if(seenNames.has(normalizedName)){errors.push(file.name+": nama file sudah ada di workspace atau pilihan ini; file duplikat dilewati.");continue;}
   try{
    const sourceText=await readLocalFileText(file);
    if(autoGeminiMode||autoGeminiInFlight){input.value="";alert("Antrean Gemini mulai berjalan saat file sedang dibaca. Penambahan file dibatalkan agar proyek aktif tidak tertimpa; pilih ulang file setelah tugas selesai.");return;}
@@ -1919,6 +1921,7 @@ async function processMultiSRTInternal(){
    const seen=new Set(),duplicates=[];
    parsed.forEach(item=>{if(seen.has(item.id))duplicates.push(item.id);seen.add(item.id);});
    if(duplicates.length){errors.push(file.name+": ID duplikat ("+[...new Set(duplicates)].slice(0,12).join(", ")+").");continue;}
+   seenNames.add(normalizedName);
    seenNames.add(normalizedName);
    candidates.push({file,parsed});
   }catch(error){errors.push(file.name+": "+(error.message||"gagal diproses"));}
