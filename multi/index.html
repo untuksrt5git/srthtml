@@ -210,6 +210,10 @@ IKUTI ATURAN KETAT BERIKUT TANPA KECUALI:
 <script>
 let globalParsedData=[],globalBatches=[],originalFileName="subtitle",translationStorage={};
 const defaultPromptText=document.getElementById("systemPrompt").value;
+
+function normalizePromptFormat(prompt){
+ return String(prompt).replace(/(5\\.\\s*STRUKTUR JSON:[^\\n]*?```)\\s*json\\b/g,"$1javascript");
+}
 const legacyDefaultPromptText="Terjemahkan teks pada value \"text\" di dalam JSON berikut ke dalam Bahasa Indonesia yang natural, intim, dan sehari-hari. Gunakan kata 'kontol' dan 'memek', serta frasa 'keluarkan pejunya di dalam' (jangan pakai kata slang kaku).\nATURAN KETAT:\n1. JANGAN mengubah struktur key JSON, urutan, maupun jumlah data.\n2. JANGAN mengubah format key \"id\".\n3. Hanya terjemahkan teks pada \"text\".\n4. Kembalikan hasilnya DALAM FORMAT JSON YANG VALID PERSIS SEPERTI INPUT TANPA TEKS TAMBAHAN.\n5. Kembalikan dalam bentuk code yg bisa di copy";
 function toAiJsonItems(items){
  return items.map(item=>({i:item.i??item.id,t:item.t??item.text}));
@@ -828,7 +832,7 @@ function applySnapshot(data){
   translationStorage=(data.translationStorage&&typeof data.translationStorage==="object")?data.translationStorage:{};
   adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all"};
   document.getElementById("batchSize").value=batchSize;
-  if(typeof data.prompt==="string")document.getElementById("systemPrompt").value=(data.prompt===legacyDefaultPromptText?defaultPromptText:data.prompt);
+  if(typeof data.prompt==="string")document.getElementById("systemPrompt").value=normalizePromptFormat(data.prompt===legacyDefaultPromptText?defaultPromptText:data.prompt);
 
   // Memulihkan susunan lama v2.9 atau konfigurasi per-Batch v3.0.
   globalBatches=buildBatches(globalParsedData,batchSize,legacySubSize,batchConfigs);
