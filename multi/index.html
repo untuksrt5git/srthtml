@@ -1917,7 +1917,8 @@ async function processMultiSRTInternal(){
    const seen=new Set(),duplicates=[];
    parsed.forEach(item=>{if(seen.has(item.id))duplicates.push(item.id);seen.add(item.id);});
    if(duplicates.length){errors.push(file.name+": ID duplikat ("+[...new Set(duplicates)].slice(0,12).join(", ")+").");continue;}
-   seenNames.add(normalizedName);\n   candidates.push({file,parsed});
+   seenNames.add(normalizedName);
+   candidates.push({file,parsed});
   }catch(error){errors.push(file.name+": "+(error.message||"gagal diproses"));}
  }
  if(autoGeminiMode||autoGeminiInFlight){input.value="";alert("Antrean Gemini aktif. Penambahan file dibatalkan agar tugas yang sedang berjalan tetap aman.");return;}
