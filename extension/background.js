@@ -348,9 +348,14 @@ chrome.runtime.onMessage.addListener((message) => {
     if (active.taskId === message.taskId) activeGeminiTasks.delete(tabId);
   }
   void (async () => {
-    // Mark completion before persisting the result so a simultaneous tab
-    // navigation cannot overwrite a completed response with an interruption.
-    await markPersistedActiveTaskCompleted(message.taskId);
+    // The durable active marker is the authority for accepting a completion.
+    // If a tab-interruption handler already saved/cleared this task, a late
+    // FINISHED message must not overwrite that terminal interruption result.
+    const markedCompleted = await markPersistedActiveTaskCompleted(message.taskId);
+    if (!markedCompleted) {
+      console.warn("Ignoring stale Gemini completion without a matching active task", message.taskId);
+      return;
+    }
     const saved = await savePendingResult(message);
     const tabId = await getRequestingAppTabId(message);
     if (saved) await clearPersistedActiveTask(message.taskId);
@@ -358,7 +363,9 @@ chrome.runtime.onMessage.addListener((message) => {
       if (saved) await deliverPendingResults(tabId);
       else if (await deliverPendingEntry(tabId,message)) await clearPersistedActiveTask(message.taskId);
     }
-  })();
+  })().catch(error => {
+    console.warn("Could not finalize Gemini task result", message.taskId, error);
+  });
 });
 
 async function reportInterruptedGeminiTask(tabId, reason) {
