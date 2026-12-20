@@ -49,6 +49,17 @@ async function persistActiveTask(record) {
   });
 }
 
+async function markPersistedActiveTaskCompleted(taskId) {
+  if (!taskId) return false;
+  return withPendingResultsWriteLock(async () => {
+    const stored = await chrome.storage.local.get(ACTIVE_TASK_STORAGE_KEY);
+    const current = stored?.[ACTIVE_TASK_STORAGE_KEY];
+    if (!current || current.taskId !== taskId) return false;
+    await chrome.storage.local.set({[ACTIVE_TASK_STORAGE_KEY]:{...current,phase:"completed"}});
+    return true;
+  });
+}
+
 async function clearPersistedActiveTask(taskId) {
   if (!taskId) return false;
   return withPendingResultsWriteLock(async () => {
@@ -337,6 +348,9 @@ chrome.runtime.onMessage.addListener((message) => {
     if (active.taskId === message.taskId) activeGeminiTasks.delete(tabId);
   }
   void (async () => {
+    // Mark completion before persisting the result so a simultaneous tab
+    // navigation cannot overwrite a completed response with an interruption.
+    await markPersistedActiveTaskCompleted(message.taskId);
     const saved = await savePendingResult(message);
     const tabId = await getRequestingAppTabId(message);
     if (saved) await clearPersistedActiveTask(message.taskId);
@@ -352,7 +366,7 @@ async function reportInterruptedGeminiTask(tabId, reason) {
   if (!active) {
     try {
       const persisted = await readPersistedActiveTask();
-      if (persisted?.tabId === tabId) active = persisted;
+      if (persisted?.tabId === tabId && persisted.phase !== "completed") active = persisted;
     } catch (_) {
       return;
     }
