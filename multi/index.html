@@ -653,12 +653,13 @@ function handleAutoGeminiResult(d){
   autoGeminiActiveTaskId=null;
   autoGeminiStartedTaskId=null;
   if(d.error){
-   processingFailed=true;
-   invalidateAutoGeminiTaskId(d.taskId);
    if(String(d.error).startsWith("[gemini_refusal]")){
+    autoGeminiPendingReceipt={taskId:d.taskId,resultId};
     pauseAdaptiveQueueForGeminiRefusal(d.error);
     return;
    }
+   processingFailed=true;
+   invalidateAutoGeminiTaskId(d.taskId);
    autoGeminiMode=false;
    multiFileAutoMode=false;
    adaptiveQueue.paused=true;
@@ -677,8 +678,7 @@ function handleAutoGeminiResult(d){
    return;
   }
   if(isGeminiPolicyRefusalResponse(d.result)){
-   processingFailed=true;
-   invalidateAutoGeminiTaskId(d.taskId);
+   autoGeminiPendingReceipt={taskId:d.taskId,resultId};
    document.getElementById("currentTranslatedInput").value=d.result;
    pauseAdaptiveQueueForGeminiRefusal("isi respons Gemini dikenali sebagai penolakan kebijakan.");
    return;
@@ -1752,6 +1752,7 @@ const MAX_BACKUP_FILES=100;
 const MAX_BACKUP_DIALOGS=100000;
 const MAX_BACKUP_SUBTITLE_CHARS=20000;
 const MAX_BACKUP_NAME_CHARS=255;
+const MAX_BACKUP_FILE_BYTES=20*1024*1024;
 const MAX_BACKUP_TEXT_CHARS=20*1024*1024;
 function validateSnapshotData(snapshot){
  if(!snapshot||!Array.isArray(snapshot.parsedData)||!snapshot.parsedData.length)throw new Error("Cadangan tidak berisi data SRT yang valid.");
@@ -2226,7 +2227,6 @@ function exportBackupJSON(){
   alert("Cadangan gagal dibuat. Periksa data proyek dan coba lagi.");
  }
 }
-const MAX_BACKUP_FILE_BYTES=20*1024*1024;
 let backupImportInProgress=false;
 function importBackupJSON(file){
  if(autoGeminiMode||autoGeminiInFlight||multiFileAutoMode){alert("Antrean Gemini masih aktif. Jeda dan selesaikan tugas terlebih dahulu sebelum memuat cadangan.");return;}
