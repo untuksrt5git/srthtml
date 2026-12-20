@@ -212,7 +212,7 @@ let globalParsedData=[],globalBatches=[],originalFileName="subtitle",translation
 const defaultPromptText=document.getElementById("systemPrompt").value;
 
 function normalizePromptFormat(prompt){
- return String(prompt).replace(/(5\\.\\s*STRUKTUR JSON:[^\\n]*?```)\\s*json\\b/g,"$1javascript");
+ return String(prompt).replace(/(5\.\s*STRUKTUR JSON:[^\n]*?```)\s*json\b/g,"$1javascript");
 }
 const legacyDefaultPromptText="Terjemahkan teks pada value \"text\" di dalam JSON berikut ke dalam Bahasa Indonesia yang natural, intim, dan sehari-hari. Gunakan kata 'kontol' dan 'memek', serta frasa 'keluarkan pejunya di dalam' (jangan pakai kata slang kaku).\nATURAN KETAT:\n1. JANGAN mengubah struktur key JSON, urutan, maupun jumlah data.\n2. JANGAN mengubah format key \"id\".\n3. Hanya terjemahkan teks pada \"text\".\n4. Kembalikan hasilnya DALAM FORMAT JSON YANG VALID PERSIS SEPERTI INPUT TANPA TEKS TAMBAHAN.\n5. Kembalikan dalam bentuk code yg bisa di copy";
 function toAiJsonItems(items){
