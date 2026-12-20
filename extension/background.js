@@ -297,7 +297,6 @@ async function savePendingResult(message) {
 async function commitTerminalResult(message) {
   if (!message?.taskId) return {accepted:false,saved:false,entry:null};
   return withPendingResultsWriteLock(async () => {
-    if (committedTerminalTaskIds.has(message.taskId)) return {accepted:false,saved:false,entry:null};
     const stored = await chrome.storage.local.get([ACTIVE_TASK_STORAGE_KEY,PENDING_RESULTS_KEY]);
     const active = stored?.[ACTIVE_TASK_STORAGE_KEY];
     const pending = Array.isArray(stored?.[PENDING_RESULTS_KEY]) ? stored[PENDING_RESULTS_KEY] : [];
@@ -306,12 +305,18 @@ async function commitTerminalResult(message) {
       committedTerminalTaskIds.add(message.taskId);
       return {accepted:false,saved:true,entry:existing};
     }
-    if (!active || active.taskId !== message.taskId || active.phase === "terminal") {
+    if (!active || active.taskId !== message.taskId) return {accepted:false,saved:false,entry:null};
+    const resultId = typeof message.resultId === "string" && message.resultId
+      ? message.resultId : (active.phase === "terminal" && active.resultId ? active.resultId : createResultId());
+    if (active.phase === "terminal" && active.resultId && active.resultId !== resultId) {
+      return {accepted:false,saved:false,entry:null};
+    }
+    if (committedTerminalTaskIds.has(message.taskId) && active.phase !== "terminal") {
       return {accepted:false,saved:false,entry:null};
     }
     const entry = {
       taskId:message.taskId,
-      resultId:typeof message.resultId === "string" && message.resultId ? message.resultId : createResultId(),
+      resultId,
       returnTabId:Number.isInteger(message.returnTabId) ? message.returnTabId :
         (Number.isInteger(active.returnTabId) ? active.returnTabId : null),
       result:typeof message.result === "string" ? message.result : null,
@@ -424,15 +429,16 @@ chrome.runtime.onMessage.addListener((message, sender) => {
   }
 });
 
-chrome.runtime.onMessage.addListener((message) => {
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message || message.type !== "SRT_GEMINI_FINISHED" || !message.taskId) return;
   for (const [tabId, active] of activeGeminiTasks) {
     if (active.taskId === message.taskId) activeGeminiTasks.delete(tabId);
   }
   void (async () => {
     const terminal = await commitTerminalResult(message);
-    if (!terminal.accepted) {
+    if (!terminal.accepted && !terminal.saved) {
       console.warn("Ignoring duplicate/stale Gemini completion", message.taskId);
+      if (sendResponse) sendResponse({ok:false,persisted:false});
       return;
     }
     const tabId = Number.isInteger(terminal.entry.returnTabId)
@@ -441,9 +447,12 @@ chrome.runtime.onMessage.addListener((message) => {
       if (terminal.saved) await deliverPendingResults(tabId);
       else await deliverPendingEntry(tabId,terminal.entry);
     }
+    if (sendResponse) sendResponse({ok:true,persisted:terminal.saved === true,resultId:terminal.entry?.resultId || null});
   })().catch(error => {
     console.warn("Could not finalize Gemini task result", message.taskId, error);
+    if (sendResponse) sendResponse({ok:false,persisted:false,error:error?.message || String(error)});
   });
+  return true;
 });
 
 async function reportInterruptedGeminiTask(tabId, reason) {
