@@ -1321,62 +1321,52 @@ function inspectTranslationInput(){
  }
 }
 
-function extractTranslationItems(value,out=[]){
- if(Array.isArray(value)){
-  value.forEach(v=>extractTranslationItems(v,out));
-  return out;
- }
-
- if(value&&typeof value==="object"){
-  const id=value.i??value.id??value.ID;
-  const text=value.t??value.text??value.translation;
-
-  if(id!==undefined){
-   out.push({id:Number(id),text});
-   return out;
+function extractTranslationItems(value){
+ if(!Array.isArray(value))throw new Error("Hasil harus berupa JSON array seperti input.");
+ if(value.length===0)throw new Error("JSON tidak berisi hasil terjemahan yang bisa disimpan.");
+ return value.map((entry,index)=>{
+  if(!entry||typeof entry!=="object"||Array.isArray(entry)){
+   throw new Error(`Entri ke-${index+1} bukan objek JSON.`);
   }
-
-  Object.values(value).forEach(v=>extractTranslationItems(v,out));
- }
-
- return out;
+  const keys=Object.keys(entry).sort().join(",");
+  // AI output uses {i,t}; persisted internal data uses {id,text}.
+  // Accept only these two flat schemas; reject nested/extra fields and aliases.
+  if(keys!=="i,t"&&keys!=="id,text"){
+   throw new Error(`Struktur entri ke-${index+1} tidak sesuai. Gunakan tepat pasangan key i,t (atau id,text untuk data tersimpan).`);
+  }
+  const rawId=Object.prototype.hasOwnProperty.call(entry,"i")?entry.i:entry.id;
+  const text=Object.prototype.hasOwnProperty.call(entry,"t")?entry.t:entry.text;
+  return {id:typeof rawId==="number"?rawId:NaN,text};
+ });
 }
 
 function validateTranslation(raw,expected){
  const parsed=parseAndCleanJSON(raw);
  const items=extractTranslationItems(parsed);
-
- if(!Array.isArray(parsed)){
-  throw new Error("Hasil harus berupa JSON array seperti input.");
- }
-
- if(items.length===0){
-  throw new Error("JSON tidak berisi hasil terjemahan yang bisa disimpan.");
- }
-
- const expectedMap=new Map(expected.map(x=>[x.id,x]));
+ const expectedMap=new Map(expected.map((x,index)=>[x.id,{item:x,index}]));
  const seen=new Set();
+ let previousIndex=-1;
 
  for(const item of items){
   if(!Number.isSafeInteger(item.id)){
    throw new Error("Ada ID yang bukan angka valid.");
   }
-
   if(seen.has(item.id)){
    throw new Error(`ID ${item.id} muncul lebih dari sekali.`);
   }
-
   seen.add(item.id);
-
-  if(!expectedMap.has(item.id)){
+  const expectedEntry=expectedMap.get(item.id);
+  if(!expectedEntry){
    throw new Error(`ID ${item.id} bukan bagian dari sub-batch aktif.`);
   }
-
+  if(expectedEntry.index<=previousIndex){
+   throw new Error("Urutan ID hasil tidak sesuai dengan urutan dialog pada tugas. Susun kembali ID secara berurutan sebelum menyimpan.");
+  }
+  previousIndex=expectedEntry.index;
   if(typeof item.text!=="string"||!item.text.trim()){
    throw new Error(`Teks terjemahan untuk ID ${item.id} kosong atau bukan teks.`);
   }
  }
-
  return items;
 }
 
