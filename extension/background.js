@@ -120,9 +120,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       returnTabId,
       error:"[failed] " + detail
     };
-    await savePendingResult(failure);
+    const saved = await savePendingResult(failure);
     if (Number.isInteger(returnTabId)) {
-      await deliverPendingResults(returnTabId);
+      if (saved) await deliverPendingResults(returnTabId);
+      else await deliverPendingEntry(returnTabId,failure);
     } else {
       await forwardToRequestingApp(
         {returnTabId,taskId},
@@ -263,9 +264,12 @@ chrome.runtime.onMessage.addListener((message) => {
     if (active.taskId === message.taskId) activeGeminiTasks.delete(tabId);
   }
   void (async () => {
-    await savePendingResult(message);
+    const saved = await savePendingResult(message);
     const tabId = await getRequestingAppTabId(message);
-    if (Number.isInteger(tabId)) await deliverPendingResults(tabId);
+    if (Number.isInteger(tabId)) {
+      if (saved) await deliverPendingResults(tabId);
+      else await deliverPendingEntry(tabId,message);
+    }
   })();
 });
 
@@ -279,8 +283,11 @@ async function reportInterruptedGeminiTask(tabId, reason) {
     error:"[gemini_tab_interrupted] " + reason + " Tugas tidak dikirim ulang otomatis; periksa percakapan Gemini sebelum melanjutkan.",
     status:"interrupted"
   };
-  await savePendingResult(message);
-  if (Number.isInteger(active.returnTabId)) await deliverPendingResults(active.returnTabId);
+  const saved = await savePendingResult(message);
+  if (Number.isInteger(active.returnTabId)) {
+    if (saved) await deliverPendingResults(active.returnTabId);
+    else await deliverPendingEntry(active.returnTabId,message);
+  }
 }
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo) => {
