@@ -296,6 +296,27 @@
     return true;
   }
 
+  async function waitForReadyEditor(timeoutMs = 20000) {
+    const deadline = Date.now() + timeoutMs;
+    let lastState = "Editor composer belum muncul.";
+    while (Date.now() < deadline) {
+      const editor = findEditor();
+      if (isEditorReady(editor)) return editor;
+      if (isGuestChatBlocked()) {
+        throw new Error("[guest_access_blocked] Sesi tamu tampaknya dibatasi: editor pesan terlihat tetapi tidak dapat digunakan. Proses dihentikan tanpa mencoba login.");
+      }
+      const visibleCandidates = getVisibleComposerCandidates();
+      if (visibleCandidates.length > 1) {
+        lastState = "Beberapa kandidat editor terlihat; composer aktif belum dapat dipastikan.";
+      } else if (visibleCandidates.length === 1 && isComposerExplicitlyDisabled(visibleCandidates[0])) {
+        lastState = "Composer terlihat tetapi masih dinonaktifkan.";
+      } else {
+        lastState = "Editor composer belum muncul atau belum terlihat.";
+      }
+      await sleep(250);
+    }
+    throw new Error(lastState + " Menunggu composer Gemini siap selama " + Math.round(timeoutMs / 1000) + " detik, lalu berhenti tanpa mengisi atau mengirim prompt.");
+  }
   function getVisibleComposerCandidates() {
     const selectors = [
       'rich-textarea [contenteditable="true"]',
@@ -627,12 +648,12 @@
         throw new Error("[conversation_busy] Gemini masih menghasilkan respons sebelum tugas baru dimulai. Pengiriman dibatalkan agar respons lama tidak dianggap sebagai hasil tugas ini.");
       }
       const previous = readLastAnswer();
-      const editor = findEditor();
-      if (!isEditorReady(editor)) {
-        if (isGuestChatBlocked()) {
-          throw new Error("[guest_access_blocked] Sesi tamu tampaknya dibatasi: editor pesan tidak dapat digunakan. Proses dihentikan tanpa mencoba login.");
-        }
-        throw new Error("Editor pesan Gemini belum terlihat atau belum siap menerima input.");
+      // Gemini memuat composer secara asinkron pada navigasi SPA. Tunggu sampai
+      // satu editor yang terlihat dan dapat diedit benar-benar tersedia; jangan
+      // langsung menggagalkan tugas pada pemeriksaan DOM pertama.
+      const editor = await waitForReadyEditor(20000);
+      if (location.href !== conversationUrl) {
+        throw new Error("[conversation_changed] URL percakapan berubah ketika menunggu editor Gemini. Pengiriman dibatalkan.");
       }
       const prompt = task.prompt + "\n\nDATA JSON (" + task.items.length + " dialog):\n" + JSON.stringify(task.items,null,2);
       const inserted = writeEditorText(editor,prompt);
