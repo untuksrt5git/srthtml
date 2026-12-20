@@ -501,7 +501,13 @@
         // JSON yang tampak lengkap saat tombol stop masih aktif belum tentu
         // final: Gemini dapat melanjutkan atau menambahkan isi setelahnya.
         // Tunggu indikator generasi berhenti sebelum meneruskan hasil apa pun.
-        if (stable >= 3 && !generating) return text;
+        if (stable >= 3 && !generating) {
+          // Teks stabil saja belum membuktikan bahwa node tersebut adalah hasil
+          // terjemahan tugas aktif. Terus tunggu kecuali isinya memenuhi skema
+          // JSON keluaran atau merupakan penolakan kebijakan yang dikenali.
+          if (looksLikeCompleteJsonArray(text) || isGeminiPolicyRefusal(text)) return text;
+          stable = 0;
+        }
       }
     }
     // Jangan pernah mengirim teks terakhir sebagai hasil hanya karena timeout.
