@@ -322,20 +322,23 @@
     while (Date.now()-start < timeoutMs) {
       await sleep(900);
       const generating = isGenerating();
-      // Selama Gemini sedang menghasilkan jawaban, editor dapat berubah status.
-      // Dialog login tetap ditangani, tetapi status editor non-dialog tidak dipakai
-      // untuk menyimpulkan sesi tamu terblokir di tengah generasi.
-      await ensureGuestAccess(taskState,!generating);
+      // Baca jawaban lebih dahulu: Gemini kadang menampilkan prompt login
+      // setelah menjawab. Penolakan kebijakan harus tetap diteruskan ke Multi
+      // sebagai hasil terminal, bukan tertahan oleh pemeriksaan akses tamu.
       const text = readLastAnswer();
 
       if (text && text !== previous) {
+        if (isGeminiPolicyRefusal(text)) return text;
         if (text === last) stable++; else stable = 0;
         last = text;
         // Terima jawaban yang stabil setelah tombol stop hilang.
         // Jika isi sudah berupa JSON array lengkap dan valid, jangan tertahan
         // hanya karena indikator/tombol Gemini salah terbaca masih generating.
-        if (stable >= 3 && (isGeminiPolicyRefusal(text) || !generating || looksLikeCompleteJsonArray(text))) return text;
+        if (stable >= 3 && (!generating || looksLikeCompleteJsonArray(text))) return text;
       }
+
+      // Periksa akses tamu setelah memeriksa apakah sudah ada jawaban terminal.
+      await ensureGuestAccess(taskState,!generating);
     }
     const latest = readLastAnswer();
     if (latest && latest !== previous && !isGenerating()) return latest;
