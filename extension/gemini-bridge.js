@@ -557,12 +557,20 @@
       const prompt = task.prompt + "\n\nDATA JSON (" + task.items.length + " dialog):\n" + JSON.stringify(task.items,null,2);
       const inserted = writeEditorText(editor,prompt);
       await sleep(700);
+      // Status sesi tamu dapat berubah ketika prompt sedang dimasukkan.
+      // Periksa ulang sebelum mengambil tombol Kirim atau melakukan klik.
+      await ensureGuestAccess(signInState);
       const currentEditorText = readEditorText(editor);
-      if (!inserted || !isEditorReady(editor) || currentEditorText !== prompt) {
+      if (!inserted || findEditor() !== editor || !editor.isConnected ||
+          !isEditorReady(editor) || currentEditorText !== prompt) {
         throw new Error("Kolom pesan berubah atau tidak lagi memuat prompt tugas ini. Pengiriman dibatalkan untuk mencegah prompt salah terkirim.");
       }
       const send = findSendButton(editor);
-      if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan. Tidak ada tombol lain di halaman yang diklik.");
+      if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan atau ambigu. Tidak ada tombol lain di halaman yang diklik.");
+      if (!send.isConnected || !isActuallyVisible(send) || !isEnabledAction(send) ||
+          findEditor() !== editor || !isEditorReady(editor)) {
+        throw new Error("Kolom pesan atau tombol Kirim berubah sebelum diklik. Pengiriman dibatalkan.");
+      }
       const sendPath = location.pathname;
       send.click();
       const accepted = await waitForSendAccepted(editor,prompt,previous,sendPath);
