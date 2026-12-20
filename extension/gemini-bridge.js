@@ -371,6 +371,27 @@
     return extractCompleteJsonArray(text) || text;
   }
 
+  async function waitForSendAccepted(editor, prompt, previous, timeoutMs=12000) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (location.pathname !== location.pathname) return false;
+      // These are independent signals that the single click was consumed:
+      // Gemini began generating, the editor was cleared/replaced, or a new
+      // response appeared. Never click Send a second time when state is unclear.
+      if (isGenerating()) return true;
+      const currentAnswer = readLastAnswer();
+      if (currentAnswer && currentAnswer !== previous) return true;
+      const currentEditor = findEditor();
+      if (!currentEditor || !currentEditor.isConnected || currentEditor !== editor) return true;
+      const currentText = currentEditor.tagName === "TEXTAREA"
+        ? currentEditor.value
+        : currentEditor.textContent;
+      if (!String(currentText || "").trim()) return true;
+      await sleep(300);
+    }
+    return false;
+  }
+
   async function waitForAnswer(previous, timeoutMs=240000, taskState={notNowClicked:false}, expectedPath=location.pathname) {
     const start = Date.now();
     let stable = 0, last = "";
@@ -465,7 +486,11 @@
       const send = findSendButton(editor);
       if (!send) throw new Error("Tombol Kirim yang terkait langsung dengan kolom pesan tidak ditemukan. Tidak ada tombol lain di halaman yang diklik.");
       send.click();
-      status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
+      const accepted = await waitForSendAccepted(editor,prompt,previous);
+      if (!accepted) {
+        throw new Error("[send_state_unknown] Tombol Kirim diklik satu kali, tetapi tidak ada bukti editor dikosongkan/diganti atau Gemini mulai merespons. Prompt tidak diklik ulang otomatis untuk menghindari duplikasi; periksa percakapan Gemini.");
+      }
+      status("Pengiriman diterima. Menunggu jawaban Gemini…",task.returnTabId);
       const rawResult = await waitForAnswer(previous,240000,signInState,location.pathname);
       if (isGeminiPolicyRefusal(rawResult)) {
         sendFinished({
