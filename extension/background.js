@@ -28,7 +28,7 @@ function withPendingResultsWriteLock(work) {
 
 function deliverPendingEntry(tabId, item) {
   if (!Number.isInteger(tabId) || !item?.taskId) return Promise.resolve(false);
-  const key = tabId + ":" + item.taskId;
+  const key = tabId + ":" + item.taskId + ":" + (item.resultId || "legacy");
   const active = pendingResultDeliveries.get(key);
   if (active) return active;
   const operation = deliverToAppTab(tabId, {
