@@ -598,7 +598,7 @@ function handleAutoGeminiResult(d){
  if(!d.taskId)return;
  if(!autoGeminiInFlight||d.taskId!==autoGeminiActiveTaskId){
   // ACK a replay only when this page previously persisted that exact task as processed.
-  if(autoGeminiProcessedTaskIds.includes(d.taskId))acknowledgeAutoGeminiResult(d.taskId);
+  if(hasProcessedAutoGeminiResult(d.taskId,resultId))acknowledgeAutoGeminiResult(d.taskId,resultId);
   return;
  }
  let processingFailed=false;
@@ -693,7 +693,7 @@ function handleAutoGeminiResult(d){
     setAdaptiveStatus("Hasil Gemini belum dapat disimpan ke autosave. ACK ditahan agar hasil tetap berada di antrean ekstensi; aktifkan kembali autosave lalu pulihkan.",true);
    }else{
     try {
-     rememberProcessedAutoGeminiTask(d.taskId);
+     rememberProcessedAutoGeminiTask(d.taskId,resultId);
     } catch(error) {
      processingFailed=true;
      autoGeminiMode=false;
@@ -703,7 +703,7 @@ function handleAutoGeminiResult(d){
     }
    }
   }
-  if(!processingFailed)Promise.resolve().then(()=>acknowledgeAutoGeminiResult(d.taskId));
+  if(!processingFailed)Promise.resolve().then(()=>acknowledgeAutoGeminiResult(d.taskId,resultId));
  }
 }
 window.addEventListener("message",handleAutoGeminiMessage);
