@@ -196,12 +196,15 @@
   function findNotNowButton(dialogRoot) {
     if (!dialogRoot || typeof dialogRoot.querySelectorAll !== "function") return null;
     const candidates = collectElementsIncludingShadow(dialogRoot)
-      .filter(element => element.matches("button, [role='button'], a"));
-    return candidates.find(element =>
-      isActuallyVisible(element) &&
-      isEnabledAction(element) &&
-      getActionLabel(element).some(label => NOT_NOW_PATTERN.test(label))
-    ) || null;
+      .filter(element => element.matches("button, [role='button'], a"))
+      .filter(element =>
+        isActuallyVisible(element) &&
+        isEnabledAction(element) &&
+        getActionLabel(element).some(label => NOT_NOW_PATTERN.test(label))
+      );
+    // Jangan memilih berdasarkan urutan DOM: lebih dari satu kandidat berarti
+    // tujuan klik tidak pasti, sehingga dialog dibiarkan terbuka.
+    return candidates.length === 1 ? candidates[0] : null;
   }
 
   function findSignInDialog() {
@@ -212,19 +215,21 @@
       SIGN_IN_PROMPT_PATTERN.test(getTextIncludingShadow(element))
     );
 
-    if (!matchingContainers.length) return null;
+    if (!matchingContainers.length) return {root:null,ambiguous:false};
 
-    // Utamakan kontainer terkecil yang tetap mencakup teks login dan tombol Not now.
-    // Jika tombolnya tidak ada, kembalikan kontainer dialog terluar yang cocok
-    // agar kegagalan dapat dilaporkan tanpa mencari tombol di luar dialog.
-    const containersWithAction = matchingContainers.filter(container => findNotNowButton(container));
+    const containersWithAction = matchingContainers.filter(container =>
+      findNotNowButton(container)
+    );
+    const candidates = containersWithAction.length ? containersWithAction : matchingContainers;
     const countDescendants = element => collectElementsIncludingShadow(element).length;
-    if (containersWithAction.length) {
-      containersWithAction.sort((a, b) => countDescendants(a) - countDescendants(b));
-      return containersWithAction[0];
-    }
-    matchingContainers.sort((a, b) => countDescendants(b) - countDescendants(a));
-    return matchingContainers[0];
+    candidates.sort((a,b) => countDescendants(a) - countDescendants(b));
+
+    // Kontainer terkecil dipilih hanya jika unik. Beberapa dialog login yang
+    // terpisah tidak boleh menyebabkan klik pada salah satunya secara arbitrer.
+    const smallestCount = countDescendants(candidates[0]);
+    const smallest = candidates.filter(element => countDescendants(element) === smallestCount);
+    if (smallest.length !== 1) return {root:null,ambiguous:true};
+    return {root:smallest[0],ambiguous:false};
   }
 
   function readEditorText(editor) {
@@ -274,7 +279,8 @@
 
   function isGuestChatBlocked() {
     // Dialog yang terdeteksi secara eksplisit adalah penghalang yang pasti.
-    if (findSignInDialog()) return true;
+    const dialogState = findSignInDialog();
+    if (dialogState.ambiguous || dialogState.root) return true;
 
     const editor = findEditor();
     // Teks ajakan login yang menetap di halaman bukan bukti blokir
@@ -294,10 +300,15 @@
   }
 
   async function dismissSignInPromptIfPossible(taskState, checkNonDialogBlock = true) {
-    const dialog = findSignInDialog();
+    const dialogState = findSignInDialog();
+    const dialog = dialogState.root;
 
     // Hanya dialog teridentifikasi yang boleh memicu pencarian/klik Not now.
     // Teks ajakan login di header/banner tidak otomatis dianggap sebagai dialog.
+    if (dialogState.ambiguous) {
+      return {detected:true,dismissed:false,reason:"Beberapa dialog permintaan login cocok sekaligus. Tidak ada tombol yang diklik karena dialog aktif tidak dapat dipastikan."};
+    }
+
     if (!dialog) {
       if (checkNonDialogBlock && isGuestChatBlocked()) {
         return {
@@ -342,12 +353,13 @@
     while (Date.now() < deadline) {
       await sleep(250);
       const currentDialog = findSignInDialog();
-      if (!currentDialog && isEditorReady()) {
+      if (!currentDialog.ambiguous && !currentDialog.root && isEditorReady()) {
         return {detected:true,dismissed:true,reason:""};
       }
     }
 
-    if (findSignInDialog()) {
+    const remainingDialog = findSignInDialog();
+    if (remainingDialog.ambiguous || remainingDialog.root) {
       return {
         detected:true,
         dismissed:false,
