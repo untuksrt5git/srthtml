@@ -240,6 +240,12 @@ let autoGeminiAckTimer=null;
 let autoGeminiStartTimer=null;
 let autoGeminiResultTimer=null;
 let autoGeminiStartedTaskId=null;
+const AUTO_PROCESSED_TASKS_KEY="srt_multi_processed_gemini_task_ids_v1";
+let autoGeminiProcessedTaskIds=[];
+try {
+ const savedProcessed=JSON.parse(localStorage.getItem(AUTO_PROCESSED_TASKS_KEY)||"[]");
+ if(Array.isArray(savedProcessed))autoGeminiProcessedTaskIds=savedProcessed.filter(id=>typeof id==="string").slice(-100);
+} catch (_) {}
 let multiFileWorkspace=[];
 let activeMultiFileId=null;
 let switchingMultiFiles=false;
@@ -545,8 +551,25 @@ function handleAutoGeminiMessage(event){
  }
 }
 
+function acknowledgeAutoGeminiResult(taskId){
+ window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId},"*");
+}
+
+function rememberProcessedAutoGeminiTask(taskId){
+ if(!taskId)return false;
+ if(!autoGeminiProcessedTaskIds.includes(taskId))autoGeminiProcessedTaskIds.push(taskId);
+ autoGeminiProcessedTaskIds=autoGeminiProcessedTaskIds.slice(-100);
+ localStorage.setItem(AUTO_PROCESSED_TASKS_KEY,JSON.stringify(autoGeminiProcessedTaskIds));
+ return true;
+}
+
 function handleAutoGeminiResult(d){
- if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
+ if(!d.taskId)return;
+ if(!autoGeminiInFlight||d.taskId!==autoGeminiActiveTaskId){
+  // ACK a replay only when this page previously persisted that exact task as processed.
+  if(autoGeminiProcessedTaskIds.includes(d.taskId))acknowledgeAutoGeminiResult(d.taskId);
+  return;
+ }
  let processingFailed=false;
  try {
   clearAutoGeminiTimers();
@@ -629,12 +652,19 @@ function handleAutoGeminiResult(d){
   setAdaptiveStatus("Hasil Gemini diterima tetapi gagal diproses: "+(error?.message||String(error))+". Hasil tetap dipertahankan untuk pemulihan.",true);
   try { persistAppState(false); } catch (_) {}
  } finally {
-  // ACK only after result processing and its synchronous persistence completed.
+  // Persist a processed-task receipt before ACK. A replay after a lost ACK can then be ACKed safely.
   if(!processingFailed){
-   Promise.resolve().then(()=>{
-    window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId:d.taskId},"*");
-   });
+   try {
+    rememberProcessedAutoGeminiTask(d.taskId);
+   } catch(error) {
+    processingFailed=true;
+    autoGeminiMode=false;
+    multiFileAutoMode=false;
+    adaptiveQueue.paused=true;
+    setAdaptiveStatus("Hasil sudah diproses, tetapi tanda penerimaan tidak dapat disimpan. Hasil tetap berada di antrean ekstensi untuk pemulihan.",true);
+   }
   }
+  if(!processingFailed)Promise.resolve().then(()=>acknowledgeAutoGeminiResult(d.taskId));
  }
 }
 window.addEventListener("message",handleAutoGeminiMessage);
