@@ -540,10 +540,15 @@ function handleAutoGeminiMessage(event){
   return;
  }
  if(d.type==="SRT_AUTO_RESULT"){
-  // Hasil wajib membawa taskId yang sama dengan tugas aktif. Pesan lama tanpa
-  // identitas tidak aman diterima karena bisa berasal dari tugas sebelumnya.
-  if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
-  // Queue ACK after this synchronous handler has processed and autosaved the result.
+  handleAutoGeminiResult(d);
+  return;
+ }
+}
+
+function handleAutoGeminiResult(d){
+ if(!autoGeminiInFlight||!d.taskId||d.taskId!==autoGeminiActiveTaskId)return;
+ let processingFailed=false;
+ try {// Queue ACK after this synchronous handler has processed and autosaved the result.
   Promise.resolve().then(()=>{
    window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId:d.taskId},"*");
   });
@@ -618,6 +623,21 @@ function handleAutoGeminiMessage(event){
   inspectTranslationInput();
   processAdaptiveResponse();
   scheduleAutoGeminiNext();
+ 
+ } catch(error) {
+  processingFailed=true;
+  autoGeminiMode=false;
+  multiFileAutoMode=false;
+  adaptiveQueue.paused=true;
+  setAdaptiveStatus("Hasil Gemini diterima tetapi gagal diproses: "+(error?.message||String(error))+". Hasil tetap dipertahankan untuk pemulihan.",true);
+  try { persistAppState(false); } catch (_) {}
+ } finally {
+  // ACK only after result processing and its synchronous persistence completed.
+  if(!processingFailed){
+   Promise.resolve().then(()=>{
+    window.postMessage({source:"srt-batch-app",type:"SRT_AUTO_RESULT_ACK",taskId:d.taskId},"*");
+   });
+  }
  }
 }
 window.addEventListener("message",handleAutoGeminiMessage);
