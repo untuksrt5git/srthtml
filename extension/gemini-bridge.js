@@ -19,6 +19,8 @@
     runtimeState.pendingFinishedByTask = new Map();
   }
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  runtimeState.bridgeVersion = "1.2.6";
+  console.info("[SRT Gemini Bridge] version",runtimeState.bridgeVersion);
   const MAX_GEMINI_RESULT_BYTES = 2 * 1024 * 1024;
   const getUtf8ByteLength = value => new TextEncoder().encode(String(value)).byteLength;
   const status = (message,returnTabId) => {
