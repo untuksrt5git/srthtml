@@ -658,7 +658,12 @@
         ? "[timed_out] " + message + " Tidak ada pengiriman ulang otomatis; periksa tab Gemini sebelum memutuskan pemulihan."
         : "[failed] " + message;
       status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
-      await sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
+      // If terminal-result delivery itself failed, preserve that original
+      // payload for a later retry; do not replace a successful translation
+      // with a synthetic transport failure for the same taskId.
+      if (!taskId || !runtimeState.pendingFinishedByTask.has(taskId)) {
+        await sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
+      }
     } finally {
       // Hanya pemilik lock aktif yang boleh melepasnya. Run lama yang
       // terlambat selesai tidak boleh membuka lock milik tugas yang lebih baru.
