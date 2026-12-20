@@ -1967,18 +1967,9 @@ function startAutoGeminiAll(){
  if(!multiFileWorkspace.length){alert("Tambahkan file SRT terlebih dahulu.");return;}
  if(autoGeminiMode||autoGeminiInFlight){alert("Proses Gemini sedang berjalan atau menunggu hasil. Tunggu respons atau jeda proses terlebih dahulu.");return;}
  persistAppState(false);
- if(!activateFirstIncompleteMultiFile()){
-  const total=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).total,0);
-  const saved=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).saved,0);
-  const failed=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).failed,0);
-  setAdaptiveStatus(failed
-   ?"Semua file sudah diproses. "+saved+"/"+total+" dialog berhasil dan "+failed+" gagal; tidak dilaporkan 100%."
-   :"Semua file sudah 100% diterjemahkan ("+saved+"/"+total+").",failed>0);
-  return;
- }
  const failedIds=Array.isArray(adaptiveQueue.failedIds)?[...adaptiveQueue.failedIds]:[];
- // A restored active task carries the identity used by the extension's
- // pending-result store. Keep it instead of rebuilding a fresh taskId.
+ // Resume the active file's restored queue before selecting another incomplete
+ // file; otherwise its stable taskId could be discarded during file switching.
  if(adaptiveQueue.current||adaptiveQueue.tasks.length){
   multiFileAutoMode=true;
   adaptiveQueue.paused=false;
@@ -1987,6 +1978,15 @@ function startAutoGeminiAll(){
   autoGeminiMode=true;
   setAdaptiveStatus("Melanjutkan antrean yang dipulihkan. Tugas aktif memakai identitas lama agar hasil tertunda dapat dicocokkan.");
   dispatchAutoGeminiTask();
+  return;
+ }
+ if(!activateFirstIncompleteMultiFile()){
+  const total=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).total,0);
+  const saved=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).saved,0);
+  const failed=multiFileWorkspace.reduce((sum,file)=>sum+getMultiFileStats(file).failed,0);
+  setAdaptiveStatus(failed
+   ?"Semua file sudah diproses. "+saved+"/"+total+" dialog berhasil dan "+failed+" gagal; tidak dilaporkan 100%."
+   :"Semua file sudah 100% diterjemahkan ("+saved+"/"+total+").",failed>0);
   return;
  }
  multiFileAutoMode=true;
