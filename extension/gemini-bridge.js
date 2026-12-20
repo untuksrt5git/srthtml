@@ -5,25 +5,15 @@
 
   let busy = false;
   let activeTaskId = null;
-  let activeTaskState = null;
   const completedTaskIds = new Set();
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-
-  // Extension dapat di-reload ketika tab Gemini masih terbuka. Dalam kondisi itu
-  // runtime lama sudah invalid; abaikan pesan status/hasil tanpa unhandled rejection.
   function safeRuntimeSendMessage(message) {
     try {
-      if (!chrome?.runtime?.id || typeof chrome.runtime.sendMessage !== "function") {
-        return Promise.resolve(null);
-      }
+      if (!chrome?.runtime?.id || typeof chrome.runtime.sendMessage !== "function") return Promise.resolve(null);
       return Promise.resolve(chrome.runtime.sendMessage(message)).catch(() => null);
-    } catch (_) {
-      return Promise.resolve(null);
-    }
+    } catch (_) { return Promise.resolve(null); }
   }
-
-  const status = (message,returnTabId) =>
-    safeRuntimeSendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
+  const status = (message,returnTabId) => safeRuntimeSendMessage({type:"SRT_GEMINI_PROGRESS",message,returnTabId});
 
   function findEditor() {
     return document.querySelector('rich-textarea [contenteditable="true"]') ||
@@ -78,37 +68,19 @@
     return element.getClientRects().length > 0;
   }
 
-  const STOP_GENERATING_PATTERN = /(stop generating|stop response|stop generation|berhenti membuat|hentikan pembuatan|hentikan respons|menghentikan respons)/i;
-
-  function findStopGeneratingButton() {
-    return [...document.querySelectorAll("button, [role='button']")].find(button => {
-      if (!isActuallyVisible(button) || isControlDisabled(button)) return false;
+  function isGenerating() {
+    return [...document.querySelectorAll("button")].some(button => {
+      if (!isActuallyVisible(button)) return false;
       const label = [
         button.getAttribute("aria-label") || "",
         button.getAttribute("data-tooltip") || "",
         button.getAttribute("title") || "",
         button.innerText || ""
       ].join(" ");
-      return STOP_GENERATING_PATTERN.test(label);
-    }) || null;
-  }
-
-  function isGenerating() {
-    return Boolean(findStopGeneratingButton());
-  }
-
-  function cancelActiveTask(taskId) {
-    if (!taskId || !busy || !activeTaskId || taskId !== activeTaskId || !activeTaskState) return false;
-    activeTaskState.cancelled = true;
-    const stopButton = findStopGeneratingButton();
-    if (stopButton) {
-      try { stopButton.click(); } catch (_) {}
-    }
-    return true;
-  }
-
-  function throwIfCancelled(taskState) {
-    if (taskState?.cancelled) throw new Error("[cancelled] Tugas dihentikan melalui Reset Proyek.");
+      // Jangan gunakan kata "stop" secara umum: tombol audio/fitur lain
+      // bisa tetap ada setelah jawaban selesai dan membuat antrean menunggu selamanya.
+      return /(stop generating|stop response|stop generation|berhenti membuat|hentikan pembuatan|hentikan respons|menghentikan respons)/i.test(label);
+    });
   }
 
   function hasSignInPromptText() {
@@ -379,9 +351,7 @@
     const start = Date.now();
     let stable = 0, last = "";
     while (Date.now()-start < timeoutMs) {
-      throwIfCancelled(taskState);
       await sleep(900);
-      throwIfCancelled(taskState);
       const generating = isGenerating();
       const snapshot = readLastAnswerSnapshot();
       const text = snapshot.text;
@@ -438,13 +408,10 @@
 
     busy = true;
     activeTaskId = taskId;
-    const taskState = {notNowClicked:false,cancelled:false};
-    activeTaskState = taskState;
     try {
-      const signInState = taskState;
+      const signInState = {notNowClicked:false};
       status("Memeriksa akses tamu dan menyiapkan prompt…",task.returnTabId);
       await ensureGuestAccess(signInState);
-      throwIfCancelled(taskState);
       const previous = readLastAnswerSnapshot();
       const editor = findEditor();
       if (!isEditorReady(editor)) {
@@ -464,14 +431,11 @@
         editor.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertText",data:prompt}));
       }
       await sleep(700);
-      throwIfCancelled(taskState);
       const send = findSendButton();
       if (!send) throw new Error("Tombol Kirim Gemini tidak ditemukan. Periksa kolom pesan.");
-      throwIfCancelled(taskState);
       send.click();
       status("Prompt terkirim. Menunggu jawaban Gemini…",task.returnTabId);
       const rawResult = await waitForAnswer(previous,task.items,45000,signInState);
-      throwIfCancelled(taskState);
       if (isGeminiPolicyRefusal(rawResult)) {
         sendFinished({
           error:"[gemini_refusal] Gemini menolak memproses prompt.",
@@ -491,7 +455,6 @@
       const result = normalizeAnswerText(rawResult);
       sendFinished({result,status:"completed",returnTabId:task.returnTabId},taskId);
     } catch (error) {
-      if (taskState.cancelled) return;
       const message = error.message || String(error);
       const timedOut = /waktu tunggu jawaban Gemini habis/i.test(message);
       const failure = timedOut
@@ -500,19 +463,12 @@
       status(timedOut ? "Tugas timed_out; tidak dikirim ulang otomatis." : "Tugas gagal: " + message,task?.returnTabId);
       sendFinished({error:failure,status:timedOut ? "timed_out" : "failed",returnTabId:task?.returnTabId},taskId);
     } finally {
-      if (activeTaskId === taskId) {
-        activeTaskId = null;
-        activeTaskState = null;
-      }
+      if (activeTaskId === taskId) activeTaskId = null;
       busy = false;
     }
   }
 
   chrome.runtime.onMessage.addListener(message => {
-    if (message?.type === "SRT_GEMINI_CANCEL") {
-      cancelActiveTask(message.taskId);
-      return;
-    }
     if (message?.type === "SRT_GEMINI_RUN") run(message.task);
   });
 })();
