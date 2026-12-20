@@ -113,12 +113,22 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       if (active?.taskId === taskId) activeGeminiTasks.delete(tab.id);
       throw error;
     }
-  })().catch(error => {
+  })().catch(async error => {
     const detail = error?.message || String(error);
-    void forwardToRequestingApp(
-      {returnTabId,taskId},
-      {type:"SRT_AUTOMATION_RESULT",taskId,error:"[failed] " + detail}
-    );
+    const failure = {
+      taskId,
+      returnTabId,
+      error:"[failed] " + detail
+    };
+    await savePendingResult(failure);
+    if (Number.isInteger(returnTabId)) {
+      await deliverPendingResults(returnTabId);
+    } else {
+      await forwardToRequestingApp(
+        {returnTabId,taskId},
+        {type:"SRT_AUTOMATION_RESULT",taskId,error:failure.error}
+      );
+    }
   });
 });
 
@@ -175,11 +185,14 @@ async function savePendingResult(message) {
       };
       if (index >= 0) pending[index] = entry;
       else pending.push(entry);
-      // Serialize read-modify-write with ACK so an older snapshot cannot restore an acknowledged result.
-      await chrome.storage.local.set({[PENDING_RESULTS_KEY]:pending.slice(-50)});
+      // Never discard an unacknowledged result to enforce an arbitrary count limit.
+      // Chrome storage quota errors are reported; the caller can still attempt live delivery.
+      await chrome.storage.local.set({[PENDING_RESULTS_KEY]:pending});
     });
+    return true;
   } catch (error) {
     console.warn("Could not persist pending Gemini result", error);
+    return false;
   }
 }
 
