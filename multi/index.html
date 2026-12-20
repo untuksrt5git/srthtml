@@ -1017,8 +1017,15 @@ function applySnapshot(data){
    const sourceById=new Map(source.map(item=>[item.id,item]));
    const items=[];
    for(const item of task.items){
-    if(!item||!Number.isSafeInteger(item.id)||!sourceById.has(item.id)||
-       savedIds.has(item.id)||failedIdSet.has(item.id)||scheduledIds.has(item.id))continue;
+    if(!item||!Number.isSafeInteger(item.id)||!sourceById.has(item.id))continue;
+    // An active task with a persisted taskId must retain its exact original
+    // item set. The extension may still be processing or holding its result;
+    // pruning already-saved IDs would reuse the same taskId for a new payload.
+    const hasStableActiveIdentity=preserveTaskId&&
+     typeof task.taskId==="string"&&/^multi-[a-zA-Z0-9-]{1,100}$/.test(task.taskId);
+    if(!hasStableActiveIdentity&&
+       (savedIds.has(item.id)||failedIdSet.has(item.id)||scheduledIds.has(item.id)))continue;
+    if(scheduledIds.has(item.id))continue;
     scheduledIds.add(item.id);
     items.push({id:item.id,text:sourceById.get(item.id).text});
    }
@@ -1970,6 +1977,18 @@ function startAutoGeminiAll(){
   return;
  }
  const failedIds=Array.isArray(adaptiveQueue.failedIds)?[...adaptiveQueue.failedIds]:[];
+ // A restored active task carries the identity used by the extension's
+ // pending-result store. Keep it instead of rebuilding a fresh taskId.
+ if(adaptiveQueue.current||adaptiveQueue.tasks.length){
+  multiFileAutoMode=true;
+  adaptiveQueue.paused=false;
+  adaptiveQueue.scope="all";
+  adaptiveQueue.failedIds=failedIds;
+  autoGeminiMode=true;
+  setAdaptiveStatus("Melanjutkan antrean yang dipulihkan. Tugas aktif memakai identitas lama agar hasil tertunda dapat dicocokkan.");
+  dispatchAutoGeminiTask();
+  return;
+ }
  multiFileAutoMode=true;
  adaptiveQueue={tasks:[],current:null,paused:false,message:"",scope:"all",failedIds};
  startAdaptiveQueue();
