@@ -441,10 +441,14 @@ function dispatchAutoGeminiTask(){
 function scheduleAutoGeminiNext(){
  if(!autoGeminiMode||adaptiveQueue.paused||autoGeminiInFlight)return;
  if(autoDispatchTimer!==null)clearTimeout(autoDispatchTimer);
+ const nextDelayMs=multiFileAutoMode?70000:1200;
+ if(multiFileAutoMode){
+  setAdaptiveStatus("Tugas selesai. Menunggu 70 detik sebelum mengirim tugas Multi otomatis berikutnya.");
+ }
  autoDispatchTimer=setTimeout(()=>{
   autoDispatchTimer=null;
   dispatchAutoGeminiTask();
- },1200);
+ },nextDelayMs);
 }
 
 function handleAutoGeminiMessage(event){
